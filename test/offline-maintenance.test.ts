@@ -43,7 +43,7 @@ async function fixture(
     largeOperation?: boolean
     overflow?: boolean
     retainedCommittedOwner?: boolean
-    standaloneCommittedOwner?: 'ready' | 'committed'
+    standaloneCommittedOwner?: 'ready' | 'committed' | 'head-observed'
     retainedCommittedPrepared?: boolean
     ownerlessUnknownDescendant?: boolean
   } = {},
@@ -264,17 +264,27 @@ async function fixture(
   if (terminal) {
     const rootStat = lstatSync(root)
     const historicalDevice =
-      rootStat.dev + (options.standaloneCommittedOwner || options.retainedCommittedPrepared ? 0 : 1000)
+      rootStat.dev +
+      ((options.standaloneCommittedOwner && options.standaloneCommittedOwner !== 'head-observed') ||
+      options.retainedCommittedPrepared
+        ? 0
+        : 1000)
     owner.directory = `${historicalDevice}:${stat.ino}`
     writeFileSync(join(root, '.lock/owner.json'), JSON.stringify(owner), { mode: 0o600 })
     terminal = {
       ...terminal,
       sequence: 8,
       owner,
-      receipt: {
-        stage: 'reconciled_committed',
-        observedCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
-      },
+      receipt:
+        options.standaloneCommittedOwner === 'head-observed'
+          ? { stage: 'head_observed' }
+          : {
+              stage: 'reconciled_committed',
+              observedCommit: execFileSync('git', ['rev-parse', 'HEAD'], {
+                cwd: root,
+                encoding: 'utf8',
+              }).trim(),
+            },
     }
     for (const operation of options.standaloneCommittedOwner
       ? [terminal]
@@ -1138,56 +1148,89 @@ test('offline standalone retained committed owner archives without an unknown or
   }
 })
 
-test('offline standalone retained committed owner accepts a sole terminal record', {
-  skip: !kernelAvailable,
-}, async () => {
-  const f = await fixture({ standaloneCommittedOwner: 'ready' })
-  try {
-    const preview = await f.inspect()
-    assert.ok('operation' in preview && preview.operation)
-    assert.equal(preview.priorOutcome, 'retained-committed')
-    assert.equal(preview.remainingJournal, 0)
-    await f.apply(preview)
-    assert.deepEqual(readdirSync(join(f.root, '.views/.engine-v2/journal')), [])
-    await f.engine.close()
-    const reopened = new MemoryEngineController(f.root)
+for (const evidence of ['ready', 'head-observed'] as const)
+  test(`offline standalone ${evidence} lock recovery permits the next publication`, {
+    skip: !kernelAvailable,
+  }, async () => {
+    const f = await fixture({ standaloneCommittedOwner: evidence })
     try {
-      const { view } = await reopened.request('create', { project: 'fixture', shared: true }, f.context)
-      const text = '# Fixture\nNew synthetic publication after offline retirement.\n'
-      await reopened.request(
-        'edit',
-        {
-          view,
-          path: 'Core.md',
-          expectedHash: createHash('sha256')
-            .update(readFileSync(join(f.root, 'Core.md')))
-            .digest('hex'),
-          text,
-          sources: [],
-        },
-        f.context,
+      const preview = await f.inspect()
+      assert.ok('operation' in preview && preview.operation)
+      assert.equal(preview.priorOutcome, 'retained-committed')
+      assert.equal(preview.remainingJournal, 0)
+      assert.equal(
+        preview.retainedCommittedOwner?.kind,
+        evidence === 'head-observed' ? 'head-observed-lock-owner' : 'terminal-lock-owner',
       )
-      await reopened.request('ready', { view }, f.context)
-      const prepared = await reopened.request('prepare', { view, reviewed: [] }, f.context)
-      assert.ok('plan' in prepared)
-      const publication = await new MemoryPublisher(reopened, {
-        ...engineEnvironment(),
-        GIT_AUTHOR_NAME: 'Fixture',
-        GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
-        GIT_COMMITTER_NAME: 'Fixture',
-        GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
-      }).publish(prepared.plan, f.context)
-      assert.equal(publication.stage, 'reconciled_committed')
-      assert.equal(publication.commitStarted, true)
-      assert.equal(publication.lockRetained, false)
-      const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: f.root, encoding: 'utf8' }).trim()
-      assert.notEqual(head, preview.head)
-      assert.equal(publication.observedCommit, head)
-      assert.equal(readFileSync(join(f.root, 'Core.md'), 'utf8'), text)
-      assert.equal(existsSync(join(f.root, '.lock')), false)
+      const retained = readFileSync(f.path)
+      const applied = await f.apply(preview)
+      assert.deepEqual(
+        readFileSync(
+          join(
+            f.root,
+            '.views/.maintenance',
+            applied.target!,
+            'quarantine',
+            '.views/.engine-v2/journal',
+            `${f.owner.operation}.json`,
+          ),
+        ),
+        retained,
+      )
+      assert.deepEqual(readdirSync(join(f.root, '.views/.engine-v2/journal')), [])
+      await f.engine.close()
+      const reopened = new MemoryEngineController(f.root)
+      try {
+        const { view } = await reopened.request('create', { project: 'fixture', shared: true }, f.context)
+        const text = '# Fixture\nNew synthetic publication after offline retirement.\n'
+        await reopened.request(
+          'edit',
+          {
+            view,
+            path: 'Core.md',
+            expectedHash: createHash('sha256')
+              .update(readFileSync(join(f.root, 'Core.md')))
+              .digest('hex'),
+            text,
+            sources: [],
+          },
+          f.context,
+        )
+        await reopened.request('ready', { view }, f.context)
+        const prepared = await reopened.request('prepare', { view, reviewed: [] }, f.context)
+        assert.ok('plan' in prepared)
+        const publication = await new MemoryPublisher(reopened, {
+          ...engineEnvironment(),
+          GIT_AUTHOR_NAME: 'Fixture',
+          GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+          GIT_COMMITTER_NAME: 'Fixture',
+          GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+        }).publish(prepared.plan, f.context)
+        assert.equal(publication.stage, 'reconciled_committed')
+        assert.equal(publication.commitStarted, true)
+        assert.equal(publication.lockRetained, false)
+        const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: f.root, encoding: 'utf8' }).trim()
+        assert.notEqual(head, preview.head)
+        assert.equal(publication.observedCommit, head)
+        assert.equal(readFileSync(join(f.root, 'Core.md'), 'utf8'), text)
+        assert.equal(existsSync(join(f.root, '.lock')), false)
+      } finally {
+        await reopened.close()
+      }
     } finally {
-      await reopened.close()
+      await f.close()
     }
+  })
+
+test('offline head-observed lock remains retained when HEAD is not the operation commit', async () => {
+  const f = await fixture({ standaloneCommittedOwner: 'head-observed' })
+  try {
+    const before = readFileSync(f.path)
+    execFileSync('git', ['commit', '--allow-empty', '-m', 'Unrelated later HEAD'], { cwd: f.root })
+    await assert.rejects(f.inspect(), /Offline retained terminal commit does not match/)
+    assert.deepEqual(readFileSync(f.path), before)
+    assert.equal(existsSync(join(f.root, '.lock')), true)
+    assert.equal(existsSync(join(f.root, maintenanceMarker)), false)
   } finally {
     await f.close()
   }
