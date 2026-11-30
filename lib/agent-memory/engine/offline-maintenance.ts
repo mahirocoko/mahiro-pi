@@ -58,6 +58,7 @@ interface Plan {
     kind:
       | 'terminal-lock-owner-with-ownerless-unknown'
       | 'terminal-lock-owner'
+      | 'head-observed-lock-owner'
       | 'terminal-lock-owner-with-ownerless-prepared'
     rootIdentity: string
     operation: Plan['operation']
@@ -333,14 +334,15 @@ export async function git(root: string, args: string[], context: OperationContex
   await gate(context, [root, join(root, '.git'), join(root, '.git/index')])
   return await runGit(root, args, engineEnvironment(), context.signal)
 }
-// Only the offline composite classifier accepts a historical device mapping. The
-// standalone owner requires exact current identities; online ownership stays exact.
+// These independently verified offline cases accept a historical device mapping.
+// Both inodes and the root/lock device pairing must still match.
 function retainedIdentityBinding(plan: Pick<Plan, 'entries' | 'owner' | 'retainedCommittedOwner'>) {
   const historical = plan.retainedCommittedOwner?.rootIdentity
   const current = plan.entries.find((e) => e.path === '.')?.identity
   const lock = plan.entries.find((e) => e.path === '.lock')?.identity
   if (!historical || !current || !lock || !plan.owner) return false
-  if (plan.retainedCommittedOwner?.kind !== 'terminal-lock-owner-with-ownerless-unknown')
+  const kind = plan.retainedCommittedOwner?.kind
+  if (kind !== 'terminal-lock-owner-with-ownerless-unknown' && kind !== 'head-observed-lock-owner')
     return historical === current && plan.owner.directory === lock
   const [oldDevice, oldInode] = historical.split(':')
   const [device, inode] = current.split(':')
@@ -357,12 +359,12 @@ const operationBinding = (record: ReturnType<typeof parseOperation>): Plan['oper
   sequence: record.sequence,
   view: record.immutable.plan.view,
 })
-const operationStage = (outcome: Plan['outcome']) =>
-  outcome === 'locked-prepared' || outcome === 'retained-committed-prepared'
-    ? 'prepared'
-    : outcome === 'retained-committed'
-      ? 'reconciled_committed'
-      : outcome
+function operationStage(outcome: Plan['outcome'], retained?: Plan['retainedCommittedOwner']) {
+  if (outcome === 'locked-prepared' || outcome === 'retained-committed-prepared') return 'prepared'
+  if (outcome === 'retained-committed')
+    return retained?.kind === 'head-observed-lock-owner' ? 'head_observed' : 'reconciled_committed'
+  return outcome
+}
 function proposalMatches(raw: string, record: ReturnType<typeof parseOperation>, standalone: boolean) {
   const proposal = parseDraft(raw)
   // Match the engine outcome's committed normalization, never rewrite persisted evidence.
@@ -423,9 +425,10 @@ async function verifyRetainedCommit(
   }
   const tree = await cleanHead(root, plan.head, plan.entries, context)
   const ledgerText = await read(root, '.memory.json', limits.ledger, context)
+  const observed = retained.kind === 'head-observed-lock-owner'
   const parent =
     plan.head === p.plan.current
-      ? p.plan.changes.length === 0
+      ? !observed && p.plan.changes.length === 0
       : (await git(root, ['rev-list', '--parents', '-n', '1', plan.head], context)).toString().trim() ===
         `${plan.head} ${p.plan.current}`
   if (
@@ -434,8 +437,11 @@ async function verifyRetainedCommit(
     p.root !== plan.root ||
     p.rootIdentity !== retained.rootIdentity ||
     JSON.stringify(record.owner) !== JSON.stringify(plan.owner) ||
-    record.receipt.stage !== 'reconciled_committed' ||
-    record.receipt.observedCommit !== plan.head ||
+    p.plan.id !== plan.owner?.operation ||
+    p.plan.digest !== plan.owner?.digest ||
+    (observed
+      ? !p.plan.changes.length || !isDeepStrictEqual(record.receipt, { stage: 'head_observed' })
+      : record.receipt.stage !== 'reconciled_committed' || record.receipt.observedCommit !== plan.head) ||
     p.plan.configHash !== plan.configSemantic ||
     !parent ||
     JSON.stringify(tree) !== JSON.stringify([...p.tree].sort()) ||
@@ -547,7 +553,8 @@ async function reviewEvidence(
     // Matching lock metadata is not a claim receipt or proof of executor drain.
     const candidate = records.find(({ record }) => record.immutable.plan.id === target)?.record
     outcome = candidate?.receipt.stage === 'prepared' ? 'locked-prepared' : 'unknown'
-    if (candidate?.receipt.stage === 'reconciled_committed') {
+    if (candidate && ['head_observed', 'reconciled_committed'].includes(candidate.receipt.stage)) {
+      const observed = candidate.receipt.stage === 'head_observed'
       const unknown = records.filter(
         ({ record }) =>
           record.receipt.stage === 'unknown' &&
@@ -556,8 +563,12 @@ async function reviewEvidence(
       )
       const standalone = records.every(
         ({ record }) =>
-          record.receipt.stage === 'reconciled_committed' || record.receipt.stage === 'not_committed_dirty',
+          record === candidate ||
+          record.receipt.stage === 'reconciled_committed' ||
+          record.receipt.stage === 'not_committed_dirty',
       )
+      if (observed && !standalone)
+        throw Error('Offline head-observed recovery refuses additional unresolved operations')
       const unresolved = records.filter(
         ({ record }) => !['reconciled_committed', 'not_committed_dirty'].includes(record.receipt.stage),
       )
@@ -573,11 +584,13 @@ async function reviewEvidence(
           'Offline retained terminal lock requires terminal-only history or one independently bound ownerless unknown',
         )
       retainedCommittedOwner = {
-        kind: standalone
-          ? 'terminal-lock-owner'
-          : prepared
-            ? 'terminal-lock-owner-with-ownerless-prepared'
-            : 'terminal-lock-owner-with-ownerless-unknown',
+        kind: observed
+          ? 'head-observed-lock-owner'
+          : standalone
+            ? 'terminal-lock-owner'
+            : prepared
+              ? 'terminal-lock-owner-with-ownerless-prepared'
+              : 'terminal-lock-owner-with-ownerless-unknown',
         rootIdentity: candidate.immutable.rootIdentity,
         operation: operationBinding(candidate),
       }
@@ -637,7 +650,7 @@ async function reviewEvidence(
               : owner,
           ) ||
         (!ownerlessUnknown && outcome !== 'retained-committed' && record.immutable.plan.current !== head) ||
-        record.receipt.stage !== operationStage(outcome)
+        record.receipt.stage !== operationStage(outcome, retainedCommittedOwner)
       )
         throw Error('Offline recovery operation binding mismatch')
       operation = operationBinding(record)
@@ -1066,7 +1079,7 @@ async function verifyArchive(plan: Plan, work: string, context: OperationContext
           ? null
           : plan.owner,
       ) ||
-    record.receipt.stage !== operationStage(plan.outcome) ||
+    record.receipt.stage !== operationStage(plan.outcome, plan.retainedCommittedOwner) ||
     (!standalone &&
       !(plan.outcome === 'unknown' && plan.owner === null) &&
       record.immutable.plan.current !== plan.head) ||
@@ -1112,7 +1125,9 @@ async function verifyArchive(plan: Plan, work: string, context: OperationContext
           historical.immutable.root !== plan.root ||
           historical.immutable.rootIdentity !== plan.retainedCommittedOwner.rootIdentity ||
           (!(
-            plan.outcome === 'retained-committed-prepared' && historical.immutable.plan.id === operation.id
+            historical.immutable.plan.id === operation.id &&
+            (plan.outcome === 'retained-committed-prepared' ||
+              plan.retainedCommittedOwner.kind === 'head-observed-lock-owner')
           ) &&
             !['reconciled_committed', 'not_committed_dirty'].includes(historical.receipt.stage))
         )
@@ -1412,7 +1427,8 @@ async function loadTransaction(root: string, context: OperationContext) {
   const retained = plan.retainedCommittedOwner
   if (retained !== undefined) {
     const operation = retained?.operation
-    const standalone = retained?.kind === 'terminal-lock-owner'
+    const standalone =
+      retained?.kind === 'terminal-lock-owner' || retained?.kind === 'head-observed-lock-owner'
     const prepared = retained?.kind === 'terminal-lock-owner-with-ownerless-prepared'
     const ids = standalone ? [plan.operation?.id] : [plan.operation?.id, operation?.id]
     if (
@@ -1421,6 +1437,7 @@ async function loadTransaction(root: string, context: OperationContext) {
       ![
         'terminal-lock-owner-with-ownerless-unknown',
         'terminal-lock-owner',
+        'head-observed-lock-owner',
         'terminal-lock-owner-with-ownerless-prepared',
       ].includes(retained.kind) ||
       typeof retained.rootIdentity !== 'string' ||
@@ -1483,7 +1500,9 @@ async function loadTransaction(root: string, context: OperationContext) {
     ].includes(plan.outcome) ||
     (plan.outcome === 'retained-committed') !==
       (state.disposition === 'manually-retired-retained-committed') ||
-    (plan.outcome === 'retained-committed' && retained?.kind !== 'terminal-lock-owner') ||
+    (plan.outcome === 'retained-committed' &&
+      retained?.kind !== 'terminal-lock-owner' &&
+      retained?.kind !== 'head-observed-lock-owner') ||
     (plan.outcome === 'retained-committed-prepared') !==
       (state.disposition === 'manually-retired-retained-committed-prepared') ||
     (plan.outcome === 'retained-committed-prepared' &&

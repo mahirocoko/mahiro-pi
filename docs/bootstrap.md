@@ -116,6 +116,8 @@ binding, and its result remains prior-outcome-unknown with that proposal retaine
 as a conflict. The standalone committed-owner case requires exact current identities,
 reports `priorOutcome: retained-committed`, preserves the proposal bytes/state and
 unrelated terminal history, and completes as `manually-retired-retained-committed`.
+That path also accepts `head-observed-lock-owner` after independently verifying
+an exact new commit; only that variant accepts consistent device-number drift.
 A committed owner plus one exact ownerless prepared operation at HEAD uses the
 separate `retained-committed-prepared` classification and completes as
 `manually-retired-retained-committed-prepared`. The prepared proposal is archived

@@ -1181,6 +1181,18 @@ remain unchanged; no proposal becomes a conflict. Completion reports
 publication. This is a recovery classification, not proof that a live native writer
 can now publish; that requires a separate guarded write/publication check.
 
+The standalone path also accepts a journal interrupted at `head_observed` when
+it can independently prove that a new HEAD contains exactly the planned changes.
+This proves the committed state, not which process created the commit. Inspection
+identifies `retainedCommittedOwner.kind: head-observed-lock-owner`. It checks the single
+parent, planned tree, ledger and file hashes against a clean HEAD, index and
+worktree, and binds the exact lock and proposal. The stage alone is not evidence
+of a commit; an unchanged HEAD or another unresolved operation refuses this path.
+This offline case also accepts consistent device-number drift with both root and
+lock inodes unchanged. Original evidence is archived and quarantined without
+replay or a dependency on the original executor. The same offline assurance,
+authority and holder checks still apply.
+
 A separate composite handles that verified committed owner plus exactly one
 ownerless `prepared` operation at actual HEAD: sequence zero, receipt exactly
 `prepared`, unchanged config/ledger and an intact ready proposal. Inspection reports
