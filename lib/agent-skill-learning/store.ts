@@ -187,7 +187,7 @@ export interface ISkillChange {
   slug: string
   expected: string | null
   evidence: string
-  targets?: Role[]
+  targets?: Role[] | 'active'
   description?: string
   instructions?: string
 }
@@ -224,17 +224,19 @@ export function changeSkill(
       }
       next = { slug: change.slug, active: entry.previous, previous: null }
     } else {
+      // Recipient membership is not part of the content hash. Preserve it under the same lock as CAS.
+      const targets = change.targets === 'active' ? entry?.active?.roles : change.targets
       const body = change.instructions.trim()
       if (
         !description(change.description) ||
         !body ||
         body.length > 2400 ||
-        !Array.isArray(change.targets) ||
-        !change.targets.length ||
-        change.targets.length > roles.length ||
-        !change.targets.every(isRole) ||
-        new Set(change.targets).size !== change.targets.length ||
-        (entry?.active && !entry.active.roles.every((item) => change.targets?.includes(item))) ||
+        !Array.isArray(targets) ||
+        !targets.length ||
+        targets.length > roles.length ||
+        !targets.every(isRole) ||
+        new Set(targets).size !== targets.length ||
+        (entry?.active && !entry.active.roles.every((item) => targets.includes(item))) ||
         /[\x00-\x08\x0b-\x1f\x7f]|```|<\/?(?:script|system|instructions)\b|https?:\/\/|(?:^|\s)(?:~\/|\/(?:Users|home|var|private|etc)\/)|-----BEGIN |\b(?:sk-(?:proj-)?[a-z\d_-]{16,}|gh[pousr]_[a-z\d]{20,})\b/i.test(
           `${change.description}\n${body}`,
         )
@@ -245,7 +247,7 @@ export function changeSkill(
       const ref = digest(content)
       if (
         entry?.active?.ref === ref &&
-        roles.every((role) => entry.active?.roles.includes(role) === change.targets?.includes(role))
+        roles.every((role) => entry.active?.roles.includes(role) === targets.includes(role))
       )
         throw Error('Skill is unchanged')
       const path = revisionPath(root, change.slug, ref)
@@ -261,7 +263,7 @@ export function changeSkill(
       } else replace(path, content, authorized)
       next = {
         slug: change.slug,
-        active: { ref, description: change.description, roles: change.targets },
+        active: { ref, description: change.description, roles: targets },
         previous: entry?.active ?? null,
       }
     }

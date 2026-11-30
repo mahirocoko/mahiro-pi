@@ -144,6 +144,18 @@ these specific omissions; it does not execute a model, prove future retrieval or
 establish installed/human outcomes. Those evidence layers remain distinct, but
 the historical R2-S/I/O/H labels do not require additional phases.
 
+### How Main learns a procedure
+
+An explicit lasting preference can refine its existing memory entry on the first correction.
+For a reusable workflow, reflection reads the closest existing procedure before changing it;
+within scope it can update or create at most one per review. A duplicate, one-off request or
+unverified outcome does not warrant a new procedure. On the next matching task, Main can find
+the procedure through the index or `agent_memory_read` search, read it and apply its completion
+check. These Markdown procedures are not installed `SKILL.md` files or specialist publications.
+This is model guidance, not a guarantee that a particular turn was observed or learned:
+turn episodes retain bounded assistant actions and selected Bash results, not arbitrary memory
+tool receipts. A tool name or a completed turn alone does not prove that a write succeeded.
+
 ## Read and discover
 
 `agent_memory_read` has mutually exclusive modes:

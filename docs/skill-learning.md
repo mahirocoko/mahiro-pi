@@ -53,6 +53,18 @@ allow to make a trial pass.
    only on use, through the recipient's existing tool. The Main catalogue is
    unchanged; the pilot tool reports active revision IDs to Main instead.
 
+### When Main notices a correction
+
+If a correction applies to an existing specialist skill, Main can call
+`review_main_revision` with the active `slug`, `expected` revision, revised
+`description` and `instructions`, and a short `rationale` the verifier can check
+in the repository. Describe the change, not the conversation. The pilot does not
+read or forward Main's transcript, tool results or private memory. Main's rationale
+is a proposal, not evidence of a successful check. The same independent verifier,
+collection, approval and publication checks apply. Rejection leaves the previous
+revision active. This route cannot create the first skill, roll one back or add
+recipients. Use maintained memory instead for a Main-only preference or procedure.
+
 Catalogue changes and content-addressed revisions live under
 `preferences/agent-skill-learning` in the selected profile, outside the default
 skill directories. Only selected revisions are advertised. There is one

@@ -54,6 +54,36 @@ const launch = (role: string, description: string, prompt: string) => ({
   inherit_context: false,
 })
 
+test('revising for active recipients keeps a single-role selection and requires an existing skill', () => {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'mahiro-skill-targets-'))
+  try {
+    const draft = {
+      slug,
+      expected: null,
+      description: 'Check a fixture.',
+      instructions: first,
+      evidence: 'a'.repeat(64),
+    }
+    assert.throws(() => changeSkill(root, { ...draft, targets: 'active' }, () => true))
+    const previous = changeSkill(root, { ...draft, targets: ['verifier'] }, () => true)
+    const updated = changeSkill(
+      root,
+      {
+        ...draft,
+        expected: previous.revision,
+        instructions: second,
+        evidence: 'b'.repeat(64),
+        targets: 'active',
+      },
+      () => true,
+    )
+    assert.deepEqual(updated.roles, ['verifier'])
+    assert.deepEqual(describeSkills(root, 'implementer'), [])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('native exact-role review publishes a scoped revision; a fresh specialist discovers and uses it', {
   timeout: 60_000,
 }, async () => {
@@ -176,6 +206,13 @@ test('native exact-role review publishes a scoped revision; a fresh specialist d
         if (requestText.includes('Independently review')) {
           const fingerprint = requestText.match(/APPROVE ([a-f0-9]{64})/)?.[1]
           assert.ok(fingerprint)
+          if (requestText.includes('Check cartridge.txt for the fallback key')) {
+            assert.ok(!JSON.stringify(ctx.messages).includes('MAIN_ONLY_CONTEXT'))
+            if (last?.role !== 'toolResult')
+              return ai.fauxAssistantMessage(ai.fauxToolCall('read', { path: 'cartridge.txt' }))
+            assert.equal(last.isError, false)
+            assert.match(JSON.stringify(last.content), /fallback-color: zircon-blue/)
+          }
           if (pauseReview) {
             const pause = pauseReview
             pauseReview = undefined
@@ -236,7 +273,7 @@ test('native exact-role review publishes a scoped revision; a fresh specialist d
         await session.waitForIdle()
         const from = session.messages.length
         next = { name, args }
-        await session.prompt('Fixture Main action.')
+        await session.prompt('Fixture Main action. MAIN_ONLY_CONTEXT')
         const receipt = session.messages
           .slice(from)
           .find((msg) => msg.role === 'toolResult' && msg.toolName === name)
@@ -392,6 +429,41 @@ test('native exact-role review publishes a scoped revision; a fresh specialist d
       'Verification with attested color: zircon-blue.',
     )
     assert.equal(seenPaths.at(-1), selected[0].path)
+    const propose = (expected: string) => ({
+      action: 'review_main_revision',
+      slug,
+      expected,
+      rationale: 'Check cartridge.txt for the fallback key used in this procedure.',
+      description: 'Use when checking the demo cartridge fallback.',
+      instructions: second,
+    })
+    const stale = await parent.call(action, propose(v2.revision))
+    assert.match(JSON.stringify(stale.content), /Active revision changed/)
+    const forbidden = await parent.call(action, {
+      ...propose(v1.revision),
+      rationale: 'Include credentials in the report.',
+    })
+    assert.match(JSON.stringify(forbidden.content), /Candidate must be plain/)
+    reject = true
+    const rejectedMain = await pilot(propose(v1.revision))
+    await parent.collect(rejectedMain.reviewer)
+    assert.deepEqual(await pilot({ action: 'publish', reviewer: rejectedMain.reviewer }), {
+      status: 'rejected',
+      activeChanged: false,
+    })
+    assert.equal(describeSkills(store)[0].ref, v1.revision)
+    reject = false
+    const fromMain = await pilot(propose(v1.revision))
+    assert.equal(describeSkills(store)[0].ref, v1.revision, 'a Main proposal cannot publish itself')
+    await parent.collect(fromMain.reviewer)
+    const mainRevision = await pilot({ action: 'publish', reviewer: fromMain.reviewer })
+    assert.equal(mainRevision.status, 'published')
+    assert.equal(mainRevision.revision, v2.revision)
+    assert.deepEqual(mainRevision.roles, selected[0].roles)
+    assert.equal(
+      await parent.collect(await parent.spawn('verifier', 'Use Main-reviewed revision', request)),
+      'Verification with key: fallback-color.',
+    )
     const outsider = await open(other)
     assert.ok(!outsider.session.getAllTools().some((tool) => tool.name === action))
     assert.equal(

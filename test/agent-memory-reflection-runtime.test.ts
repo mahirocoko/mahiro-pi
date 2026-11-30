@@ -38,8 +38,9 @@ import { syntheticCompaction } from './helpers/compaction.ts'
 
 const registry = Symbol.for('@mahirocoko/pi-guards:healthy-nodes')
 
-function fixture() {
-  const directory = mkdtempSync(join(realpathSync(tmpdir()), 'memory-reflection-'))
+function fixture(reopen?: { directory: string; sessionId: string }) {
+  const directory = reopen?.directory ?? mkdtempSync(join(realpathSync(tmpdir()), 'memory-reflection-'))
+  const primaryId = reopen?.sessionId ?? 'primary'
   const previous = { ...process.env }
   for (const key of Object.keys(process.env))
     if (/^(GIT_|PI_|MAHIRO_)/.test(key) || /API_KEY|TOKEN|SECRET|PASSWORD/i.test(key)) delete process.env[key]
@@ -54,28 +55,29 @@ function fixture() {
     join(directory, '.gitconfig'),
     '[user]\n name = Synthetic Reflection\n email = fixture@example.invalid\n[init]\n defaultBranch = main\n',
   )
-  mkdirSync(join(directory, 'agents'), { mode: 0o700 })
+  mkdirSync(join(directory, 'agents'), { recursive: true, mode: 0o700 })
   writeFileSync(
     join(directory, 'agents/managed-memory-writer.md'),
     readFileSync(new URL('../agents/managed-memory-writer.md', import.meta.url)),
     { mode: 0o600 },
   )
   const cwd = join(directory, 'project')
-  mkdirSync(cwd)
+  mkdirSync(cwd, { recursive: true })
   const root = join(directory, 'memory')
   const store = createMemoryStore(root)
-  store.initialize(
-    {
-      version: 1,
-      projects: [{ cwd, id: 'project' }],
-      coreBytes: 8192,
-      indexBytes: 2048,
-      fileBytes: 8192,
-      totalBytes: 65536,
-      automatic: true,
-    },
-    '# Core\nSynthetic reflection identity.\n',
-  )
+  if (!reopen)
+    store.initialize(
+      {
+        version: 1,
+        projects: [{ cwd, id: 'project' }],
+        coreBytes: 8192,
+        indexBytes: 2048,
+        fileBytes: 8192,
+        totalBytes: 65536,
+        automatic: true,
+      },
+      '# Core\nSynthetic reflection identity.\n',
+    )
   const handlers = new Map<string, Function[]>()
   const listeners = new Map<string, Set<Function>>()
   const tools = [
@@ -101,11 +103,11 @@ function fixture() {
   } as unknown as ExtensionAPI
   const branch: { id: string; type: string; parentId?: string | null; [key: string]: unknown }[] = []
   const manager = {
-    getSessionId: () => 'primary',
+    getSessionId: () => primaryId,
     getLeafId: () => branch.at(-1)?.id ?? null,
     getBranch: () => branch,
     getEntry: (id: string) => branch.find((entry) => entry.id === id),
-    getHeader: () => ({ type: 'session', id: 'primary' }),
+    getHeader: () => ({ type: 'session', id: primaryId }),
     getSessionFile: () => undefined,
   }
   const physical = {
@@ -218,7 +220,7 @@ function fixture() {
   const node = { generation, healthy: () => true, managedMemory: abi }
   const globals = globalThis as unknown as Record<symbol, unknown>
   const oldRegistry = globals[registry]
-  const nodes = new Map([['primary', node]])
+  const nodes = new Map([[primaryId, node]])
   globals[registry] = nodes
   const runtime = createExperimentalMemoryRuntime(pi)
   const emit = async (name: string, event: unknown = {}, context = ctx) => {
@@ -247,6 +249,7 @@ function fixture() {
   return {
     store,
     root,
+    directory,
     runtime,
     ctx,
     branch,
@@ -380,7 +383,7 @@ function fixture() {
       globals[registry] = oldRegistry
       for (const key of Object.keys(process.env)) delete process.env[key]
       Object.assign(process.env, previous)
-      rmSync(directory, { recursive: true, force: true })
+      if (!reopen) rmSync(directory, { recursive: true, force: true })
     },
   }
 }
@@ -1242,6 +1245,72 @@ test('automatic runtime counts assistant messages, delivers the frozen batch in 
     )
     assert.equal(f.store.snapshot().files['Core.md']?.text, core)
     assert.equal(f.runtime.status().worker, false)
+  } finally {
+    await f.close()
+  }
+})
+
+test('Main correction reaches reflection; a fresh primary can use the procedure without duplicating it', async () => {
+  const f = fixture()
+  const correction =
+    'For fixture exports, read the receipt and report its item count instead of saying started.'
+  const path = 'procedures/fixture-export.md'
+  const method = '# Fixture exports\nRead the receipt and report its item count.\n'
+  try {
+    await f.emit('session_start')
+    await selectReflection(f, 'step-count', 1, true)
+    await f.turn(correction, 1)
+    const episode = JSON.parse(f.spawns[0]!.prompt).episodes[0]
+    assert.equal(episode.input.text, correction)
+    assert.deepEqual(episode.results, [], 'the correction is not proof an export succeeded')
+    // The writer decision is scripted. Exercise real memory tools, not a claim of model judgment.
+    const writer = await f.child()
+    const writerPrompt = await writer.emit('before_agent_start', {
+      systemPrompt: '<active_agent name="managed-memory-writer"/>',
+    })
+    assert.match(JSON.stringify(writerPrompt), /at most one procedure per review/)
+    const base = await writer('agent_memory_read', { query: 'fixture exports' })
+    assert.equal(base.outcome, 'no-match')
+    await writer('agent_memory_edit', { path, expectedHash: null, text: method, sources: [episode.id] })
+    await writer('agent_memory_commit', { revision: base.baseRevision })
+    await f.finish('completed', false)
+    await f.runtime.cancel()
+    const next = fixture({ directory: f.directory, sessionId: 'fresh-primary' })
+    try {
+      await next.emit('session_start')
+      const primaryPrompt = await next.emit('before_agent_start', { systemPrompt: 'Fresh primary' })
+      assert.match(JSON.stringify(primaryPrompt), /apply its completion check before reporting success/)
+      const read = (args: Record<string, unknown>) =>
+        next.runtime.run('agent_memory_read', args, next.ctx) as Promise<any>
+      const request = 'fixture exports'
+      const search = await read({ query: request })
+      const hit = search.results.find((item: { path: string }) => item.path.startsWith('procedures/'))
+      assert.ok(hit, 'new primary discovers the method without knowing its path')
+      const procedure = await read({ path: hit.path })
+      assert.equal(procedure.text, method)
+      // Scripted consumer: use the retrieved instruction on a separate synthetic export artifact.
+      const receipt = join(next.directory, 'export.json')
+      writeFileSync(receipt, JSON.stringify({ items: ['blue', 'amber'] }))
+      const report = procedure.text.includes('Read the receipt and report its item count.')
+        ? `${JSON.parse(readFileSync(receipt, 'utf8')).items.length} items exported`
+        : 'export started'
+      assert.equal(report, '2 items exported')
+      await next.turn(correction, 1)
+      const duplicate = await next.child()
+      const match = await duplicate('agent_memory_read', { query: request })
+      assert.equal(match.results.filter((item: { path: string }) => item.path === path).length, 1)
+      assert.equal((await duplicate('agent_memory_read', { path })).text, method)
+      await duplicate('agent_memory_commit', { revision: match.baseRevision })
+      await next.finish('completed', false)
+      const after = await read({ topic: 'procedures' })
+      assert.deepEqual(
+        after.entries.map((item: { path: string }) => item.path),
+        [path],
+      )
+      assert.equal((await read({ path })).hash, procedure.hash)
+    } finally {
+      await next.close()
+    }
   } finally {
     await f.close()
   }

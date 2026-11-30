@@ -45,6 +45,14 @@ const schema = Type.Union([
     instructions: Type.String({ minLength: 1, maxLength: maxDraft }),
   }),
   Type.Object({
+    action: Type.Literal('review_main_revision'),
+    slug: Type.String({ maxLength: 48 }),
+    expected: Type.String({ pattern: '^[a-f0-9]{64}$' }),
+    rationale: Type.String({ minLength: 1, maxLength: 240 }),
+    description: Type.String({ minLength: 1, maxLength: 240 }),
+    instructions: Type.String({ minLength: 1, maxLength: maxDraft }),
+  }),
+  Type.Object({
     action: Type.Literal('review_rollback'),
     source: Type.String({ minLength: 1, maxLength: 128 }),
     slug: Type.String({ maxLength: 48 }),
@@ -72,7 +80,7 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
     role: Role
   }
   type Draft = {
-    source: string
+    source: string | { mainSessionId: string; rationale: string }
     slug: string
     expected: string | null
   } & ({ description: string; instructions: string } | { reason: string; instructions?: undefined })
@@ -260,7 +268,7 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
       name,
       label: 'Project Skill Learning',
       description:
-        'Learn only when a fresh exact-role implementer reports a checked, reusable project procedure. Collect it with get_subagent_result, check status, and review the proposed skill (same slug when revising). Review automatically dispatches the exact native verifier. Collect the review with get_subagent_result and call publish to resolve it. If a fresh checked result shows an active revision is wrong, use review_rollback with its exact revision. Skip one-off, uncertain, private, and no-change findings. No human approval per candidate, tool grants, or cross-project changes. Do not run work merely to produce a skill.',
+        'To learn from a checked exact-role implementer result, collect it with get_subagent_result, check status, and review the proposed skill. For an existing specialist skill only, Main can instead use review_main_revision with its current slug and revision, the proposed procedure and a brief repository-checkable rationale. Do not include private memory or transcripts. Review automatically dispatches the exact native verifier. Collect the review with get_subagent_result and call publish to resolve it. If a fresh checked result shows an active revision is wrong, use review_rollback with its exact revision. Skip one-off, uncertain, private, and no-change findings. No human approval per candidate, tool grants, or cross-project changes. Do not run work merely to produce a skill.',
       parameters: schema,
       async execute(_call, input, signal, _update, ctx) {
         if (!primary(ctx) || !admitted(ctx, name) || signal?.aborted)
@@ -288,23 +296,45 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
               return text('Active revision changed; read status.')
             if (active.length && !active.some((item) => item.slug === input.slug))
               return text('This pilot has one active procedure; revise that slug or skip learning.')
-            const source = report(ctx, input.source, 'implementer')
+            let source: Draft['source']
+            let sourceDigest: string
+            if (input.action === 'review_main_revision') {
+              if (
+                !input.expected ||
+                !active.some((item) => item.slug === input.slug && item.ref === input.expected)
+              )
+                return text('Main can only propose a revision of an active specialist skill.')
+              validateDraft({ description: 'Rationale', instructions: input.rationale })
+              source = { mainSessionId: ctx.sessionManager.getSessionId(), rationale: input.rationale }
+              sourceDigest = hash(JSON.stringify(source))
+            } else {
+              source = input.source
+              sourceDigest = hash(report(ctx, input.source, 'implementer'))
+            }
             const draft: Draft = {
-              source: input.source,
+              source,
               slug: input.slug,
               expected: input.expected,
-              ...(input.action === 'review'
-                ? { description: input.description, instructions: input.instructions }
-                : { reason: input.reason }),
+              ...(input.action === 'review_rollback'
+                ? { reason: input.reason }
+                : { description: input.description, instructions: input.instructions }),
             }
             const candidate =
               'reason' in draft
                 ? { slug: draft.slug, revision: draft.expected, reason: draft.reason }
-                : { description: draft.description, instructions: draft.instructions }
+                : {
+                    description: draft.description,
+                    instructions: draft.instructions,
+                    ...(typeof source !== 'string' && {
+                      slug: draft.slug,
+                      revision: draft.expected,
+                      rationale: source.rationale,
+                    }),
+                  }
             validateDraft('reason' in draft ? { description: 'Rollback', instructions: draft.reason } : draft)
             // The reviewer can inspect the repo and evaluate the proposed procedure. The
             // source report's bytes are not forwarded or stored; only its digest is bound.
-            const reviewKey = hash(JSON.stringify([draft, hash(source)]))
+            const reviewKey = hash(JSON.stringify([draft, sourceDigest]))
             const label = `Review reusable project procedure [skill ${randomUUID()}]`
             const prior = new Set(service.listAgents().map((item) => item.id))
             reviewBusy = true
@@ -375,15 +405,25 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
           const verification = report(ctx, job.reviewer, 'verifier').trim()
           if (verification !== `APPROVE ${job.reviewKey}`)
             return reply({ status: 'rejected', activeChanged: false })
-          report(ctx, job.draft.source, 'implementer')
+          const source = job.draft.source
+          if (typeof source === 'string') report(ctx, source, 'implementer')
+          else {
+            const current = selected().find((item) => item.slug === job.draft.slug)
+            if (
+              source.mainSessionId !== ctx.sessionManager.getSessionId() ||
+              !current ||
+              current.ref !== job.draft.expected
+            )
+              return text('Main session or active revision changed; read status.')
+          }
           return reply({
             status: 'reason' in job.draft ? 'rolled-back' : 'published',
             ...changeSkill(
               root,
               {
                 ...job.draft,
-                targets: [...roles],
-                evidence: skillEvidenceKey(job.draft.source, job.reviewer),
+                targets: typeof source === 'string' ? [...roles] : 'active',
+                evidence: skillEvidenceKey(typeof source === 'string' ? source : job.reviewKey, job.reviewer),
               },
               (paths, operation = 'write') =>
                 primary(ctx) &&
