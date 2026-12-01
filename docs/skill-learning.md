@@ -75,6 +75,16 @@ procedures remain subordinate to the user, repository and permission policy.
 Already-permitted filesystem access is not revoked. An open or resumed child
 may still hold the contents or a previously indexed skill path.
 
+## View the active skill
+
+Run `/mh-memory palace` from the enrolled project and open **Learned Skills**.
+The tab shows the active skill's description, recipients, selected revision,
+and instructions as a read-only export snapshot. It does not show old revisions,
+review material, or local skill paths. The same live project scope and permission
+checks apply. If no skill is selected, the tab is empty; if project scope or
+catalogue access is unavailable, the tab is omitted. Re-export after a revision,
+rollback, or permission change. Existing HTML files are not recalled or erased.
+
 ## Recovery
 
 If a fresh checked implementer result finds the selected revision is wrong,
