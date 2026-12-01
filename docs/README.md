@@ -17,6 +17,7 @@
 - [Status and notifications](status.md) — compact footer, `/mh-usage`, activity,
   supported cached quota boundaries and completion voice.
 - [RTK](rtk.md) — off/on native execution, usage dashboard, explicit previews and permission boundaries.
+- [Trim-2 log previews](trim.md) — optional local Bash log previews and exact original recovery in Pi and T3 Code.
 - [Memory and historical recall](agent-memory.md) — live ABI1/ABI2 maintained knowledge, discovery,
   editable starter, ordinary engine, readiness/policy limits, scoped writing,
   conflict recovery, bounded ABI2 metadata diagnostics/HTML handoff and separate quotation controls. The
