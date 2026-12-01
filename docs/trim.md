@@ -82,6 +82,35 @@ previews), not stored with the receipt. Removing the Pi session or extension
 also removes this recovery path. T3 can retain notices in thread history, so
 preview and original pages remain subject to the usual thread-sharing rules.
 
+## Native scout pilot (development only)
+
+`test/trim/scout-pilot.ts` is a separate experiment; installing or turning on
+`/mh-trim` does not load or enable it. The isolated harness enrolls one project,
+a native `repo-scout` role with Bash and `mh_trim_original` explicitly selected,
+and specific read-only diagnostic commands. It does not change the real scout
+role, which may not have Bash, or grant permission to any command or tool.
+
+Only complete, successful structured output from an enrolled Bash command can
+be projected as a preview for the child model. Pi stores the native result
+unchanged. While the child is running, its recovery tool reads up to 16 KiB per
+call from the newest 128 entries on the same saved branch, returning a UTF-8
+byte offset for the next page and a SHA-256 for the whole original. Missing
+identity, a denied or absent recovery tool, a failed helper or an unverifiable
+original leaves the full tool result in context. This experiment assumes the
+harness's controlled extension composition; it does not attest what later
+third-party context middleware may change. It is not a new default for native
+or T3 children.
+
+With the pinned helper configured as above, run the disposable native A/B:
+
+```sh
+node --import ./test/public-dependency-loader.mjs --test --test-reporter=spec test/trim/scout-pilot-test.mjs
+```
+
+This exercises native spawn and collection, PSS, and Bash with deterministic
+Faux responses. The reported transcript bytes are not billable token counts or
+proof of a live model's decision to recover a missing line.
+
 ## Focused check
 
 With the helper environment above set and the declared public dependencies

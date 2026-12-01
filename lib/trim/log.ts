@@ -115,10 +115,10 @@ export function previewSelection(original: string, selected: string) {
   return Buffer.byteLength(preview) < Buffer.byteLength(original) ? preview : undefined
 }
 
-export function page(bytes: Buffer, offset: number) {
+export function page(bytes: Buffer, offset: number, size = 1024) {
   const continuation = (index: number) => (bytes[index] & 0xc0) === 0x80
   if (!Number.isSafeInteger(offset) || offset < 0 || offset >= bytes.length || continuation(offset)) return
-  let end = Math.min(offset + 1024, bytes.length)
+  let end = Math.min(offset + size, bytes.length)
   while (end < bytes.length && continuation(end)) end--
   return { text: bytes.subarray(offset, end).toString('utf8'), end }
 }
