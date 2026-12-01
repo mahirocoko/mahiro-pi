@@ -22,13 +22,21 @@ submission with a completed commit.
   secrets merely to confirm their sensitivity. Stop if a staged sensitive or
   unrelated path cannot be safely separated within the approved scope.
 
+## Choose the commit subject
+
+Follow the target repository's commit rules. Use emoji only when those rules
+call for them, not just because past commits include them. For a Conventional
+Commit with no emoji rule, use one space after the colon and no emoji: `feat: add image`.
+Keep the subject concise; omit an invented scope or trailing period.
+
 ## Delegate through native Pi
 
 Use the native `subagent` tool with the installed `git-commit` role. Pass the
-approved repository, explicit user authorization, allowed paths, relevant repo
-conventions and checks already performed. Require no source edits, installs,
-nested agents, push, tags or release. The role is authored in this package;
-runtime role registration remains separate from automatic package skill loading.
+approved repository, explicit user authorization, allowed paths, chosen subject,
+relevant repo conventions and checks already performed. Require no source edits,
+installs, nested agents, push, tags or release. The role is authored in this
+package; runtime role registration remains separate from automatic package skill
+loading.
 
 If the role/tool is unavailable or stops before any commit attempt, Main may use
 the same manual sequence below. Do not launch another executor or retry with a
@@ -46,10 +54,6 @@ different command spelling after an actual denied commit attempt.
    do not prefix the commit with `cd`, `git -C` or a compound command.
 4. Verify `git status --short`, the resulting hash and `git log -1 --format=%B`.
    Report actual committed scope, remaining changes and any failure.
-
-Use the repository's established subject style. When it is silent, prefer
-`feat: ✨`, `fix: 🐛`, `docs: 📝`, `refactor: ♻️`, `test: ✅` or `chore: 🔧` with
-a concise subject explaining the purpose; omit an invented scope or trailing period.
 
 ## Message and failure boundaries
 
