@@ -30,8 +30,14 @@ function prose(text) {
   for (const line of text.split('\n')) {
     const mark = line.match(/^ {0,3}(`{3,}|~{3,})/)
     if (mark && !fence) fence = mark[1]
-    else if (mark && mark[1][0] === fence?.[0] && mark[1].length >= fence.length) fence = undefined
-    else if (!fence) lines.push(line)
+    else if (
+      mark &&
+      mark[1][0] === fence?.[0] &&
+      mark[1].length >= fence.length &&
+      !line.slice(mark[0].length).trim()
+    ) {
+      fence = undefined
+    } else if (!fence) lines.push(line)
   }
   return lines.join('\n')
 }
