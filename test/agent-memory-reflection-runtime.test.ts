@@ -250,6 +250,20 @@ function fixture(reopen?: { directory: string; sessionId: string }) {
   return {
     store,
     root,
+    seedEpisodes(episodes: Episode[]) {
+      // Setup only in this disposable store: create the directory with the real writer,
+      // then populate validated, exclusive files. The turns under test use normal admission.
+      const [first, ...rest] = episodes
+      if (!first) return
+      store.recordEpisode(first.id, first)
+      for (const episode of rest) {
+        const valid = observedEpisode(episode)
+        writeFileSync(join(root, '.episodes', valid.id + '.json'), JSON.stringify(valid) + '\n', {
+          mode: 0o600,
+          flag: 'wx',
+        })
+      }
+    },
     directory,
     runtime,
     ctx,
@@ -1586,7 +1600,7 @@ test('a full unreviewed directory launches one bounded backlog writer without ne
       results: [],
       outcome: 'completed',
     }))
-    for (const episode of seeded) f.store.recordEpisode(episode.id, episode)
+    f.seedEpisodes(seeded)
     await f.turn('blocked', 1)
     assert.equal(f.spawns.length, 1)
     const delivered = episodeIds(f.spawns[0]?.prompt ?? '')
@@ -1618,7 +1632,7 @@ test('ABI2 backlog drain delivers later sessions after reviewing the first batch
       results: [],
       outcome: 'completed',
     }))
-    for (const episode of seeded) f.store.recordEpisode(episode.id, episode)
+    f.seedEpisodes(seeded)
     await f.turn('capacity-trigger', 1)
     const first = episodeIds(f.spawns[0]?.prompt ?? '').map((episode) => episode.id)
     assert.deepEqual(
@@ -1675,7 +1689,7 @@ test('a cancelled capacity writer can launch one later backlog drain without rev
       results: [],
       outcome: 'completed',
     }))
-    for (const episode of seeded) f.store.recordEpisode(episode.id, episode)
+    f.seedEpisodes(seeded)
     const before = readdirSync(join(f.root, '.episodes'))
       .filter((name) => name.endsWith('.json'))
       .sort()
@@ -1860,7 +1874,7 @@ test('compaction-event does not open the ordinary capacity drain', async () => {
       results: [],
       outcome: 'completed',
     }))
-    for (const episode of seeded) f.store.recordEpisode(episode.id, episode)
+    f.seedEpisodes(seeded)
     await f.turn('blocked', 1)
     assert.equal(f.spawns.length, 0)
   } finally {
@@ -1885,7 +1899,7 @@ test('paired compaction at capacity delivers the stored backlog and not the unwr
       results: [],
       outcome: 'completed',
     }))
-    for (const episode of seeded) f.store.recordEpisode(episode.id, episode)
+    f.seedEpisodes(seeded)
     await f.turn('blocked', 1)
     assert.equal(f.spawns.length, 0)
     await f.compact()
@@ -2002,11 +2016,33 @@ test('a high step threshold recovers tracked episodes after the directory fills'
     await f.emit('session_start')
     await selectReflection(f, 'step-count', 1000, true)
     const ids: string[] = []
-    for (let index = 0; index < 256; index++) {
+    // Both delivered batches must be tracked turns. Older untracked fixtures would
+    // be picked first if the runtime incorrectly used only the disk backlog.
+    const trackedTurn = async (index: number) => {
       const name = `n${index}`
       await f.turn(name, 1)
       ids.push(digest(`primary:user-${name}`))
     }
+    for (let index = 0; index < 63; index++) await trackedTurn(index)
+    f.seedEpisodes(
+      Array.from({ length: 192 }, (_, index) => ({
+        id: digest(`older-capacity-${index}`),
+        entryHash: digest(`older-entry-${index}`),
+        project: 'project',
+        session: 'previous-session',
+        observedAt: '2000-01-01T00:00:00.000Z',
+        evidence: 'observed-native-unverified',
+        input: { text: 'Earlier settled turn', source: 'rpc' },
+        actions: [],
+        results: [],
+        outcome: 'completed',
+      })),
+    )
+    const files = () => readdirSync(join(f.root, '.episodes')).filter((name) => name.endsWith('.json'))
+    assert.equal(files().length, 255)
+    await trackedTurn(63)
+    assert.equal(files().length, 256)
+    assert.ok(files().includes(ids[63] + '.json'))
     assert.equal(f.spawns.length, 0)
     await f.turn('blocked', 1)
     assert.equal(f.spawns.length, 1)
@@ -2022,11 +2058,10 @@ test('a high step threshold recovers tracked episodes after the directory fills'
     // without reviewing them, so the next capture continues at the following pending ids.
     assert.deepEqual(recovered, ids.slice(32, 64))
     assert.deepEqual(f.store.snapshot().reviewed, [])
-    const files = readdirSync(join(f.root, '.episodes')).filter((name) => name.endsWith('.json'))
-    assert.equal(files.length, 256)
+    assert.equal(files().length, 256)
     await f.finish('completed')
     assert.deepEqual(f.store.snapshot().reviewed.slice().sort(), recovered.slice().sort())
-    assert.equal(readdirSync(join(f.root, '.episodes')).filter((name) => name.endsWith('.json')).length, 256)
+    assert.equal(files().length, 256)
   } finally {
     await f.close()
   }

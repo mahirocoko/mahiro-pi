@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  applyDerivedAssistantCredit,
   assistantReflectionSteps,
   completeReflectionDelivery,
   createReflectionWindow,
@@ -9,6 +10,7 @@ import {
   maxReflectionRetryDelayMs,
   nextReflectionDelivery,
   openReflectionBacklog,
+  openReflectionCapture,
   openReflectionDrain,
   recordFinalizedAssistantWork,
   recordReflectionRetryOutcome,
@@ -98,6 +100,19 @@ test('reflection schedule backlog recovery does not count old ids as assistant s
   assert.deepEqual(completeReflectionDelivery(window, drainId, opened, ['old-compaction']), [])
   assert.equal(window.drain, null)
   assert.equal(window.steps, 4)
+})
+
+test('capacity captures keep all 256 tracked episodes in order across cancelled batches', () => {
+  const window = createReflectionWindow()
+  const ids = Array.from({ length: 256 }, (_, index) => `episode-${index}`)
+  for (const [index, id] of ids.entries())
+    assert.equal(applyDerivedAssistantCredit(window, 'project', id, index + 1, 1000), false)
+  for (let offset = 0; offset < ids.length; offset += 32) {
+    assert.deepEqual(openReflectionCapture(window, 'project', ['older']), ids.slice(offset, offset + 32))
+    assert.ok(stopReflectionDrain(window, window.drain!.id))
+  }
+  assert.equal(window.steps, 256)
+  assert.deepEqual(window.pendingIds, [])
 })
 
 test('reflection schedule reset drops the in-memory window without inventing steps', () => {

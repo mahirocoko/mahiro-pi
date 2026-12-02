@@ -158,7 +158,9 @@ duplicate receipt correlation. A fresh reviewer and native TUI checks must still
 assess composer/attachments, native queue coexistence and rendered narrow layouts.
 No provider inference or execution/RPC package interoperability is established.
 
-Focused maintained-memory checks (also serialize with SDK/heavy jobs):
+For a quick check while changing Memory publication or recovery, run `pnpm test:memory-recovery`.
+It covers interrupted publishers, retained locks and selected proposal integration; it does not replace
+`check:release`. For broader maintained-memory coverage (also serialize with SDK/heavy jobs):
 
 ```sh
 node --import ./test/public-dependency-loader.mjs --test --test-concurrency=1 test/agent-memory*.test.ts

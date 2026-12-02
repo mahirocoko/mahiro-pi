@@ -41,6 +41,7 @@
     "memory:palace-preview": "node palace-preview.mjs",
     "goal:preview": "node goal-preview.mjs",
     "test": "pnpm check:source",
+    "test:memory-recovery": "node --import ./test/public-dependency-loader.mjs --test --test-concurrency=1 --test-name-pattern='foreground cancellation|retained integration refuses|explicit retained proposal integration|prepare refuses retained canonical lock' test/agent-memory-engine.test.ts test/agent-memory-reflection-runtime.test.ts test/agent-memory-tree-lifecycle.test.ts",
     "check:docs": "node check-docs.mjs",
     "check:continuity-format": "biome format lib/continuity extensions/mahiro-continuity.ts test/continuity*.ts",
     "check": "pnpm check:fast",
