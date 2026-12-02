@@ -1,6 +1,6 @@
 ---
 name: git-commit
-description: Creates an explicitly authorized, scoped Git commit through Pi's native git-commit agent. Use when the user asks to commit changes, says git-commit or cmt, or invokes /skill:git-commit. Do not commit merely because a task is finished or this skill is discussed.
+description: Creates an explicitly authorized, scoped Git commit through Pi's native git-commit agent or applies an explicitly requested subject-only correction to the latest local commit. Use when the user asks to commit changes, correct a commit subject, says git-commit or cmt, or invokes /skill:git-commit. Do not commit merely because a task is finished or this skill is discussed.
 ---
 
 # Git commit
@@ -24,19 +24,25 @@ submission with a completed commit.
 
 ## Choose the commit subject
 
-Follow the target repository's commit rules. Use emoji only when those rules
-call for them, not just because past commits include them. For a Conventional
-Commit with no emoji rule, use one space after the colon and no emoji: `feat: add image`.
-Keep the subject concise; omit an invented scope or trailing period.
+Resolve the exact subject before handing it to the agent:
+
+1. Use the user's explicit subject or requested subject edit over repository
+   formatting defaults. Apply a clear `old → new` fragment to the existing
+   subject, preserving the rest. For example, `fix: 🐛 refin → fix: refin`
+   changes `fix: 🐛 refine controls` to `fix: refine controls`, not `fix: refin`.
+2. When composing a subject, follow the target repository's written commit rules.
+   Use emoji only if those rules call for them; history alone is not a rule.
+   Otherwise, use one space after the colon and no emoji: `feat: add image`.
+   Keep the subject concise; omit an invented scope or trailing period.
 
 ## Delegate through native Pi
 
 Use the native `subagent` tool with the installed `git-commit` role. Pass the
-approved repository, explicit user authorization, allowed paths, chosen subject,
-relevant repo conventions and checks already performed. Require no source edits,
-installs, nested agents, push, tags or release. The role is authored in this
-package; runtime role registration remains separate from automatic package skill
-loading.
+approved repository, explicit user authorization, allowed paths, exact subject,
+relevant repo conventions and checks already performed. Have the agent use the
+subject as given, without restyling it. Require no source edits, installs, nested
+agents, push, tags or release. The role is authored in this package; runtime role
+registration remains separate from automatic package skill loading.
 
 If the role/tool is unavailable or stops before any commit attempt, Main may use
 the same manual sequence below. Do not launch another executor or retry with a
@@ -53,7 +59,18 @@ different command spelling after an actual denied commit attempt.
    the verified repository cwd. Keep staging and checks in earlier tool calls;
    do not prefix the commit with `cd`, `git -C` or a compound command.
 4. Verify `git status --short`, the resulting hash and `git log -1 --format=%B`.
-   Report actual committed scope, remaining changes and any failure.
+   Compare the stored subject to the exact subject passed to the agent before
+   reporting success. Report actual committed scope, remaining changes and any
+   failure.
+
+## Correct the latest local subject
+
+Do not treat a complaint about formatting as permission to amend. If the user
+explicitly requests a subject correction and the latest local commit is the
+unambiguous target, pin its hash and pass the exact replacement to the same
+agent. Use `git commit --amend --only` without staging changes; preserve any
+message body. Verify the new subject and unchanged parent(s), tree, and index.
+Stop if the target is ambiguous, is no longer HEAD, or is known to be published.
 
 ## Message and failure boundaries
 
@@ -62,9 +79,10 @@ trailers and orphan markers. No runtime guard rewrites commit messages. If a
 higher-priority instruction requires attribution, stop and report the conflict
 rather than assuming later sanitization. Inspect the stored message after commit.
 
-On denial, hook failure, unexpected committed scope or forbidden stored
-attribution, stop and report the actual index/commit state. Do not bypass guards,
-skip hooks, change Git config, switch executors or silently amend history.
+On denial, hook failure, unexpected committed scope, subject mismatch or
+forbidden stored attribution, stop and report the actual index/commit state.
+Do not bypass guards, skip hooks, change Git config, switch executors or silently
+amend history.
 Explain the concrete repair and obtain the required authorization before any
 follow-up; an ordinary new commit is not a repair for bad earlier history.
 
