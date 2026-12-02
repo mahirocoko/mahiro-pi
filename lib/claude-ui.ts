@@ -195,7 +195,7 @@ export function createToolPresentation(
   }
   if (name === 'codemode') {
     type ShellSlot = {
-      rawRender: (width: number) => string[]
+      rawRender: Component['render']
       pad: number
       host: Theme
       renderedTheme: Theme
@@ -435,17 +435,19 @@ export function createToolPresentation(
         if (previewReplacedOutput && output) {
           body.push(theme.fg('toolOutput', output))
         }
+        // Keep native notices outside the collapsed body so they remain visible.
+        const notices: string[] = []
         const truncation = record(details.truncation)
         if (truncation.truncated) {
-          body.push(theme.fg('warning', 'Native output truncated; expansion shows only captured output.'))
+          notices.push(theme.fg('warning', 'Native output truncated; expansion shows only captured output.'))
         }
         if (typeof details.fullOutputPath === 'string') {
-          body.push(theme.fg('muted', `Full output: ${clean(details.fullOutputPath)}`))
+          notices.push(theme.fg('muted', `Full output: ${clean(details.fullOutputPath)}`))
+        } else if (typeof details.fullOutputError === 'string') {
+          notices.push(
+            theme.fg('warning', `Could not save the full output: ${clean(details.fullOutputError)}`),
+          )
         }
-        // Notices remain visible even while collapsed (not buried after cap).
-        const notices = body.splice(
-          body.length - Number(!!truncation.truncated) - Number(typeof details.fullOutputPath === 'string'),
-        )
         const hint = native.keyHint('app.tools.expand', 'to expand')
         const rendered = [
           ...bodyLayout(

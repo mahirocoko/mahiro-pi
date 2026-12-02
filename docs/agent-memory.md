@@ -941,7 +941,25 @@ block canonical publication. An explicit primary edit/commit or `remember` can i
 in committed memory or the next prompt. Another authorized primary in the same project can read it with
 `agent_memory_manage({ action: 'conflicts', target: savedProposal, path })`, even after restart. This
 uses the existing retained conflict format and capacity bounds. There is no automatic replay: after the
-block clears, compare the proposal with the then-current file before integrating. To append an explicit
+block clears, compare the proposal with the then-current file before integrating.
+
+For an explicitly selected ABI2 primary proposal, use:
+
+```json
+{"action":"integrate-proposal","target":"<savedProposal>","path":"<memory.md>","proposalHash":"<whole-file SHA-256 from conflicts>","revision":"<current HEAD>"}
+```
+
+This stages a fresh ordinary publication, not a replay of the blocked operation. Use existing exact
+`reconcile` separately when appropriate; do not retry integration while drain, lock ownership or
+publication availability is unknown. Only a same-project modern primary conflict with one non-deletion
+overlay in current path scope and unchanged configuration qualifies. Index edits count as other files.
+The current target must match the certified base (including source IDs), or already match the proposal
+exactly. A repeat with fresh HEAD then reports `alreadyCurrent` without another commit. Overlaps,
+forgotten content, and unsupported proposals require separate review; do not overwrite a newer file
+with old bytes. Integration neither marks episodes reviewed nor discards the original proposal. A
+successful new commit activates on the next primary request.
+
+To append an explicit
 note to its intended file, use `/mh-memory remember --path <memory.md> <note>`. A fresh primary read does not create a draft or obtain
 a publication capability; an existing private draft retains its explicit snapshot
 semantics and never reads partially published worktree bytes.

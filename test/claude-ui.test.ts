@@ -21,7 +21,7 @@ import {
 } from '../lib/claude-ui.ts'
 import { fixture, geometry, native, renderContext, theme, themeFrom } from './claude-ui-fixture.ts'
 
-const plain = (lines: string[]) => lines.map(geometry.stripTerminalSequences).join('\n')
+const plain = (lines: readonly string[]) => lines.map(geometry.stripTerminalSequences).join('\n')
 const freeze = <T>(value: T): T => {
   if (value && typeof value === 'object') {
     Object.values(value).forEach(freeze)
@@ -117,6 +117,15 @@ test('truncation and captured-output path are visible collapsed; expansion retai
   assert.match(collapsed, /Native output truncated/)
   assert.match(collapsed, /Full output: \/captured\/output.txt/)
   assert.match(render(row('bash'), output, renderContext(), details, true), /line 19/)
+  const failed = render(row('bash'), output, renderContext(), {
+    truncation: details.truncation,
+    fullOutputError: 'Temporary storage unavailable',
+  })
+  assert.match(
+    failed,
+    /Native output truncated[\s\S]*Could not save the full output: Temporary storage unavailable/,
+  )
+  assert.doesNotMatch(failed, /Full output:/)
 })
 
 test('successful write previews only submitted content, not fabricated old/new diff; preserves native status', () => {
@@ -662,7 +671,7 @@ test('startup header uses actual public model/effort/cwd and counts, never fabri
   assert.match(plain(h.header().render(40)), /Getting started/)
   const noModel = renderStartupHeader(
     {
-      version: '1.5.2',
+      version: '1.7.0',
       model: 'Model unavailable',
       effort: 'unavailable',
       cwd: '/fixture',
@@ -689,7 +698,7 @@ test('selected Argon 02 Neko-Stack retains six exact 16-cell rows; narrow header
     ' ▀▀████████▀▀▀  ',
   ]
   const data = {
-    version: '1.5.2',
+    version: '1.7.0',
     model: '模型/ภาษาไทย/👩🏽‍💻/é',
     effort: 'low',
     cwd: '/ภาษาไทย/界/👩🏽‍💻/é',

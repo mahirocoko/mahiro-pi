@@ -916,12 +916,12 @@ export const inspectBootstrap = (
       const entry = metadata?.exports?.['.']?.import
       if (
         metadata?.name !== name ||
-        metadata.version !== '1.5.2' ||
+        metadata.version !== '1.7.0' ||
         typeof entry !== 'string' ||
         !entry.startsWith('./') ||
         entry.includes('..')
       )
-        throw new Error('Native bootstrap requires canonical public SDK/AI 1.5.2 entries')
+        throw new Error('Native bootstrap requires canonical public SDK/AI 1.7.0 entries')
       nativePrerequisites.push(hashBootstrapNativePayload(root, entry))
     }
   const changes: Change[] = []

@@ -726,6 +726,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
     operation: 'read' | 'write',
     signal?: AbortSignal,
     explicitProjectId?: string,
+    registerProject = true,
   ) => {
     let f: ReturnType<typeof owner>
     try {
@@ -761,6 +762,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
     if (
       f.access.kind === 'primary' &&
       f.abi.isPrimarySession(ctx) &&
+      registerProject &&
       canRegister &&
       !job &&
       !starting &&
@@ -1986,6 +1988,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
     const manageRead = (action: unknown) =>
       action === 'status' || action === 'doctor' || action === 'palace' || action === 'migration-export'
     const requestedRead = name === 'agent_memory_manage' && manageRead(actionOf(args))
+    const integrateProposal = name === 'agent_memory_manage' && actionOf(args) === 'integrate-proposal'
     const explicitInitProjectId =
       name === 'agent_memory_manage' &&
       objectShape(args, ['action', 'projectId']) &&
@@ -1999,11 +2002,29 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
       name === 'agent_memory_read' || requestedRead ? 'read' : 'write',
       signal,
       explicitInitProjectId,
+      !integrateProposal, // Recovery must not change the configuration it certifies.
     )
-    const retirePrimaryUnpublished = async (view: string) => {
+    const retirePrimaryUnpublished = async (view: string, stagedFrom?: string) => {
       try {
-        const cleanup = await resolve(ctx, 'agent_memory_manage', 'read')
+        const cleanup = await resolve(
+          ctx,
+          'agent_memory_manage',
+          stagedFrom ? 'write' : 'read',
+          undefined,
+          undefined,
+          !stagedFrom,
+        )
+        if (
+          stagedFrom &&
+          (cleanup.engine !== f.engine ||
+            cleanup.access.kind !== 'primary' ||
+            !cleanup.abi.isPrimarySession(ctx) ||
+            cleanup.project !== f.project ||
+            cleanup.configHash !== f.configHash)
+        )
+          return
         await cleanup.engine.retireUnpublished(view, cleanup.context)
+        if (stagedFrom) await cleanup.request('cancel', { view, stagedFrom })
       } catch {
         // Best-effort unpublished prepare retirement; never mask the primary error.
       }
@@ -2031,11 +2052,14 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
           'automatic',
           'reflectionTrigger',
           'reflectionStepCount',
+          'proposalHash',
           'offset',
           'limit',
         ])
       )
         throw Error('Primary management required')
+      if (args.proposalHash !== undefined && args.action !== 'integrate-proposal')
+        throw memoryFailure('invalid-arguments', 'Proposal hash requires integration')
       if (
         (args.offset !== undefined || args.limit !== undefined) &&
         args.action !== 'migration-export' &&
@@ -2371,6 +2395,54 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         const mode = selection ?? reflectionPolicy({ automatic: args.automatic })
         publishStatus(ctx, mode, reflection.project === f.project ? reflection.steps : 0)
         return policyResult
+      }
+      if (args.action === 'integrate-proposal') {
+        if (
+          !f.abi.isPrimarySession(ctx) ||
+          !objectShape(args, ['action', 'target', 'path', 'revision', 'proposalHash']) ||
+          typeof args.target !== 'string' ||
+          typeof args.path !== 'string' ||
+          typeof args.revision !== 'string' ||
+          typeof args.proposalHash !== 'string'
+        )
+          throw memoryFailure('invalid-arguments', 'Explicit retained proposal selection required')
+        const staged = await f.request('stageProposal', {
+          project: f.project,
+          configHash: f.configHash,
+          target: args.target,
+          path: args.path,
+          revision: args.revision,
+          proposalHash: args.proposalHash,
+        })
+        if ('alreadyCurrent' in staged) return { ...staged, path: args.path }
+        try {
+          const prepared = await f.request('prepare', {
+            view: staged.view,
+            reviewed: [],
+            expectedRevision: args.revision,
+          })
+          if (
+            !('plan' in prepared) ||
+            prepared.plan.configHash !== f.configHash ||
+            prepared.plan.changes.filter((change) => change.path !== '.memory.json').length !== 1 ||
+            !prepared.plan.changes.some(
+              (change) => change.path === args.path && change.hash === args.proposalHash,
+            )
+          )
+            throw memoryFailure('CAS', 'Prepared selection differs from the requested file')
+          const result = await new MemoryPublisher(f.engine).publish(prepared.plan, f.context)
+          if (result.stage !== 'reconciled_committed')
+            throw Error('Integration not confirmed; original proposal preserved')
+          return {
+            committed: true,
+            revision: result.revision,
+            path: args.path,
+            contextActivation: 'next-primary-request',
+          }
+        } catch (error) {
+          await retirePrimaryUnpublished(staged.view, args.target)
+          throw error
+        }
       }
       if (args.action === 'reconcile') {
         if (

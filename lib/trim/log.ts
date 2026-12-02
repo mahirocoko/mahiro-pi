@@ -51,7 +51,9 @@ function readBash(entry: Entry) {
     content[0]?.type !== 'text' ||
     typeof content[0].text !== 'string' ||
     typeof isError !== 'boolean' ||
-    (details && typeof details === 'object' && ('truncation' in details || 'fullOutputPath' in details)) ||
+    (details &&
+      typeof details === 'object' &&
+      ('truncation' in details || 'fullOutputPath' in details || 'fullOutputError' in details)) ||
     !eligibleLog(content[0].text, isError)
   )
     return

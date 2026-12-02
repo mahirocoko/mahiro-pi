@@ -12,7 +12,7 @@ import {
 } from '../lib/claude-ui-settings.ts'
 import { geometry, native, nativeTools, renderContext, theme, themeFrom } from './claude-ui-fixture.ts'
 
-const plain = (lines: string[]) => lines.map(geometry.stripTerminalSequences).join('\n')
+const plain = (lines: readonly string[]) => lines.map(geometry.stripTerminalSequences).join('\n')
 const sample =
   " 1 // ภาษาไทย 中文 👩🏽‍💻 é\n-2 const first = 'old word';\n-3 const second = false;\n+2 const first = 'new word';\n+3 const second = true;\n 4 export { first };"
 
@@ -385,7 +385,8 @@ function panel(initial: UIPreferences = { ...UI_DEFAULTS }) {
   }
 }
 
-const preview = (lines: string[]) => plain(lines).split('Preview · synthetic sample, not tool execution')[1]
+const preview = (lines: readonly string[]) =>
+  plain(lines).split('Preview · synthetic sample, not tool execution')[1]
 
 test('focus alone follows public selection both directions without changing preferences', () => {
   const p = panel()

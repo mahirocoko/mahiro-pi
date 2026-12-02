@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -17,6 +18,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { activateAgentMemory } from '../extensions/mahiro-agent-memory.ts'
 import { MemoryEngineController } from '../lib/agent-memory/engine/controller.ts'
 import { MemoryDataEngine } from '../lib/agent-memory/engine/data.ts'
+import { MemoryPublisher } from '../lib/agent-memory/engine/publisher.ts'
 import { atomicPrivate, engineEnvironment } from '../lib/agent-memory/engine/io.ts'
 import { createExperimentalMemoryRuntime } from '../lib/agent-memory/experimental-runtime.ts'
 import { memoryFailureCode, publicMemoryError } from '../lib/agent-memory/reasons.ts'
@@ -213,6 +215,138 @@ function fixture(
     },
   }
 }
+
+test('explicit retained proposal integration waits for exact reconciliation and publishes one selected T3 note', async () => {
+  const f = fixture()
+  const old = new MemoryEngineController(f.root)
+  const blocked = deferred()
+  const release = deferred()
+  let running: Promise<unknown> | undefined
+  try {
+    await f.emit('session_start')
+    const manage = (args: Record<string, unknown>) => f.runtime.run('agent_memory_manage', args, f.ctx)
+    const path = 'procedures/t3-code-project-actions.md'
+    const seed = await manage({ action: 'remember', path, text: 'Seed the indexed synthetic procedure.' })
+    const context = { current: () => true }
+    const { view } = await old.request('create', { project: 'synthetic' }, context)
+    await old.request('edit', { view, path: 'Core.md', text: 'Never published', mode: 'append' }, context)
+    await old.request('ready', { view }, context)
+    const pending = await old.request('prepare', { view, reviewed: [] }, context)
+    assert.ok('plan' in pending)
+    const lock = join(f.root, '.lock/owner.json')
+    let live = true
+    running = new MemoryPublisher(old).publish(pending.plan, {
+      current: () => live,
+      barrier: async () => {
+        if (!existsSync(lock)) return
+        blocked.resolve()
+        await release.promise
+        live = false
+      },
+    })
+    await Promise.race([
+      blocked.promise,
+      running.then(() => {
+        throw Error('Publisher never acquired its lock')
+      }),
+    ])
+    const owner = readFileSync(lock)
+    const saved = await manage({ action: 'remember', path, text: 'Apply the selected synthetic T3 update.' })
+    assert.equal(saved.committed, false)
+    const target = saved.savedProposal
+    const page = await manage({ action: 'conflicts', target, path })
+    const args = {
+      action: 'integrate-proposal',
+      path,
+      target,
+      proposalHash: page.proposalHash,
+      revision: seed.revision,
+    }
+    const manifest = join(f.root, '.views/.engine-v2/overflow-drafts', target + '.json')
+    const evidence = readFileSync(manifest)
+    const reconcile = () =>
+      manage({ action: 'reconcile', target: pending.plan.id, revision: pending.plan.digest })
+    const early = await reconcile()
+    assert.equal(early.stage, 'unknown')
+    assert.equal(early.lockRetained, true)
+    await assert.rejects(manage(args), (e) => memoryFailureCode(e).reason === 'publication-blocked')
+    assert.deepEqual(readFileSync(lock), owner)
+    release.resolve()
+    await running
+    assert.deepEqual(readFileSync(lock), owner)
+    const drained = await reconcile()
+    assert.equal(drained.stage, 'not_committed_dirty')
+    assert.equal(drained.lockRetained, false)
+    assert.equal(existsSync(lock), false)
+    assert.equal(f.store.snapshot().revision, seed.revision)
+    const configPath = join(f.root, 'config.json')
+    const configBefore = readFileSync(configPath)
+    await assert.rejects(f.runtime.run('agent_memory_manage', args, { ...f.ctx, cwd: dirname(f.ctx.cwd) }))
+    assert.deepEqual(readFileSync(configPath), configBefore, 'selection cannot register a different project')
+    f.setGranted(false)
+    await assert.rejects(manage(args))
+    f.setGranted(true)
+    await assert.rejects(
+      manage({ ...args, proposalHash: '0'.repeat(64) }),
+      (e) => memoryFailureCode(e).reason === 'CAS',
+    )
+    // Advance HEAD between staging and prepare. Only the newly staged copy is cancelled.
+    const request = MemoryEngineController.prototype.request
+    let rejectedCopy: string | undefined
+    MemoryEngineController.prototype.request = async function (this: MemoryEngineController, ...call) {
+      if (
+        call[0] === 'prepare' &&
+        'view' in call[1] &&
+        typeof call[1].view === 'string' &&
+        'expectedRevision' in call[1] &&
+        call[1].expectedRevision === seed.revision
+      ) {
+        rejectedCopy = call[1].view
+        const disjoint = f.store.createView('synthetic')
+        const core = f.store.snapshot().files['Core.md'].text
+        f.store.edit(disjoint, 'Core.md', digest(core), core + 'Independent edit.\n')
+        f.store.integrate(disjoint)
+      }
+      return request.apply(this, call)
+    }
+    try {
+      await assert.rejects(manage(args), (e) => memoryFailureCode(e).reason === 'CAS')
+    } finally {
+      MemoryEngineController.prototype.request = request
+    }
+    assert.ok(rejectedCopy && rejectedCopy !== target)
+    const rejectedManifest = join(f.root, '.views/.engine-v2/drafts', rejectedCopy + '.json')
+    assert.equal(JSON.parse(readFileSync(rejectedManifest, 'utf8')).state, 'cancelled')
+    assert.deepEqual(readFileSync(manifest), evidence)
+    const later = f.store.snapshot()
+    await assert.rejects(manage(args), (e) => memoryFailureCode(e).reason === 'CAS')
+    const done = await manage({ ...args, revision: later.revision })
+    assert.equal(done.committed, true)
+    assert.notEqual(done.revision, later.revision)
+    const head = f.store.snapshot()
+    assert.deepEqual(head.files[path], { text: page.text, sources: page.sources })
+    assert.match(head.files['Core.md'].text, /Independent edit/)
+    assert.doesNotMatch(head.files['Core.md'].text, /Never published/)
+    assert.deepEqual(await manage({ ...args, revision: done.revision }), {
+      alreadyCurrent: true,
+      path,
+      revision: done.revision,
+    })
+    assert.equal(f.store.snapshot().revision, done.revision)
+    assert.deepEqual(readFileSync(manifest), evidence)
+    const changed = await manage({ action: 'remember', path, text: 'A later edit must survive.' })
+    await assert.rejects(
+      manage({ ...args, revision: changed.revision }),
+      (e) => memoryFailureCode(e).reason === 'CAS',
+    )
+    assert.match(f.store.snapshot().files[path].text, /A later edit must survive/)
+  } finally {
+    release.resolve()
+    await running
+    await old.close()
+    await f.close()
+  }
+})
 
 for (const expired of [false, true]) {
   test(`primary draft survives ordinary next turn without rollover (expired=${expired})`, async () => {

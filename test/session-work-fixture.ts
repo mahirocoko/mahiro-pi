@@ -347,7 +347,6 @@ export async function sessionWorkFixture(
       cacheWarming: 'off',
       compaction: { enabled: false },
       retry: { enabled: false },
-      enableInstallTelemetry: false,
     })
     const services = await sdk.createAgentSessionServices({
       cwd,

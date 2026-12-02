@@ -19,7 +19,7 @@ export function polishFixture(
   width: number,
   changed = false,
   paletteName = 'mahiro-claude-dark',
-): string[] {
+): readonly string[] {
   const activeTheme = themeFrom(paletteName)
   if (kind === 'diff') return renderPreparedDiff(diffSample, width, activeTheme, geometry)
   if (kind === 'themes') {

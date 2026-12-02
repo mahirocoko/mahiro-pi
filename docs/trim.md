@@ -66,8 +66,9 @@ The latest Bash result must be a complete, saved UTF-8 tool result: 20–1,500
 lines, 1.5–64 KiB, with timestamped level records or JSON objects with a recognized
 `level`. Blank lines and Pi's recorded nonzero-exit suffix are allowed. Plain
 text, diffs, ordinary test reporters, interactive `!` output, partial/truncated
-results and unsupported formats stay unchanged. The latest ineligible result
-never silently selects an older log. Ordinary requests in any language do not
+results (including when Pi could not save the full output) and unsupported formats
+stay unchanged. The latest ineligible result never silently selects an older log.
+Ordinary requests in any language do not
 trigger the preview. If the helper fails, the selected lines cannot be checked,
 or the original cannot be recovered, no preview is shown.
 

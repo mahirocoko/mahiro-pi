@@ -148,7 +148,7 @@ const states: Record<Stage, Stage[]> = {
 // Created only by the private child entry, never on source import.
 export class MemoryDataEngine {
   private folder: string
-  private drafts = new Map<string, { value: Draft; hash: string }>()
+  private drafts = new Map<string, { value: Draft; hash: string; stagedFrom?: string }>()
   private bases = new Map<string, Base>()
   private certificates = new Map<string, Ref>()
   private plans = new Map<string, Prepared>()
@@ -1762,6 +1762,79 @@ export class MemoryDataEngine {
       throw Error('Conflict recovery revision changed')
     return result
   }
+  private async stageProposal(args: Input<'stageProposal'>): Promise<Output<'stageProposal'>> {
+    // A selection authorizes copying one recertified file, never reopening an old
+    // view/plan. The retained manifest, overlay and any old journal remain evidence.
+    const { path, target, revision, proposalHash } = args
+    const { config, configHash } = await this.config()
+    if (configHash !== args.configHash || (await this.head()) !== revision)
+      throw memoryFailure('CAS', 'Proposal selection changed')
+    await this.requireNoCanonicalLock()
+    await this.initializeNamespace()
+    if ((await this.git(['status', '--porcelain', '--untracked-files=no'])).trim())
+      throw memoryFailure('publication-blocked', 'Dirty canonical work blocks integration')
+    const physical = await this.manifest({ id: target })
+    const raw = await this.read(physical, 2 * 1024 * 1024)
+    const d = parseDraft(raw)
+    const ref = d.overlay[path]
+    if (
+      d.id !== target ||
+      d.project !== args.project ||
+      !d.shared ||
+      !allowedPath(path, args.project) ||
+      d.state !== 'conflict' ||
+      d.configHash !== configHash ||
+      Object.keys(d.overlay).length !== 1 ||
+      !ref
+    )
+      throw memoryFailure('invalid-arguments', 'Expected one retained primary file in the current scope')
+    const checkSelection = async () => {
+      if (
+        (await this.read(physical, 2 * 1024 * 1024)) !== raw ||
+        (await this.retainedDiscarded(target, digest(raw))) ||
+        (await this.config()).configHash !== configHash ||
+        (await this.head()) !== revision
+      )
+        throw memoryFailure('CAS', 'Retained selection changed')
+    }
+    await checkSelection()
+    if (ref.hash !== proposalHash) throw memoryFailure('CAS', 'Retained proposal hash changed')
+    const now = await this.certify(config, configHash, revision)
+    const base = d.base.revision === revision ? now : await this.certify(config, configHash, d.base.revision)
+    if (!same(base, d.base)) throw memoryFailure('CAS', 'Retained base is not certified')
+    const prior = base.refs[path]
+    if (suppressed(now.ledger, path, [...(prior?.sources ?? []), ...ref.sources]))
+      throw memoryFailure('unknown', 'Current forgetting invalidates this proposal', 'forgetting')
+    const text = await this.body(path, ref)
+    if (sameContent(ref, now.refs[path])) {
+      await checkSelection()
+      return { alreadyCurrent: true, revision }
+    }
+    if (!sameContent(prior, now.refs[path])) throw memoryFailure('CAS', 'Overlapping file or source update')
+    const created = (await this.dispatch('create', {
+      project: args.project,
+      shared: true,
+    })) as Output<'create'>
+    try {
+      if (created.base !== revision || this.drafts.get(created.view)?.value.configHash !== configHash)
+        throw memoryFailure('CAS', 'Proposal staging base changed')
+      const edit = (await this.dispatch('edit', {
+        view: created.view,
+        path,
+        text,
+        sources: ref.sources,
+        expectedHash: prior?.hash ?? null,
+      })) as Output<'edit'>
+      if (edit.hash !== proposalHash) throw memoryFailure('CAS', 'Staged file differs from retained proposal')
+      await this.dispatch('ready', { view: created.view })
+      await checkSelection()
+      this.drafts.get(created.view)!.stagedFrom = target
+      return created
+    } catch (error) {
+      await this.dispatch('cancel', { view: created.view }).catch(() => undefined)
+      throw error
+    }
+  }
   private async discard(args: Input<'discard'>) {
     const selected = await this.retainedConflict(args.project, args.target)
     await this.initializeNamespace() // unknown mutation records are never discardable
@@ -2666,10 +2739,14 @@ export class MemoryDataEngine {
         return await this.management(input as Input<'manage'>)
       case 'conflicts':
         return await this.conflicts(input as Input<'conflicts'>)
+      case 'stageProposal':
+        return await this.stageProposal(input as Input<'stageProposal'>)
       case 'discard':
         return await this.discard(input as Input<'discard'>)
       case 'cancel': {
-        const id = (input as Input<'cancel'>).view
+        const { view: id, stagedFrom } = input as Input<'cancel'>
+        if (stagedFrom !== undefined && this.drafts.get(id)?.stagedFrom !== stagedFrom)
+          throw Error('No matching pre-handoff staging copy')
         if ([...this.plans.values()].some((p) => p.plan.view === id))
           throw Error('Prepared view requires operation recovery')
         const stored = this.drafts.get(id)
@@ -3064,6 +3141,11 @@ export class MemoryDataEngine {
         )
           throw Error('Publication already pending; no retry')
         const current = await this.certify(config, v.configHash)
+        if (
+          args.expectedRevision !== undefined &&
+          (current.revision !== args.expectedRevision || v.base.revision !== args.expectedRevision)
+        )
+          throw memoryFailure('CAS', 'Proposal staging revision changed')
         if (this.managementLedgers.has(v.id) && current.revision !== v.base.revision)
           throw memoryFailure('CAS', 'Stale management revision')
         if (!publicationBlocked && (await this.git(['status', '--porcelain', '--untracked-files=no'])).trim())
@@ -3192,6 +3274,9 @@ export class MemoryDataEngine {
         const prepared: Prepared = { plan, next, ledger, ledgerText, receipt: record.receipt, record }
         await this.final(v, current.revision)
         if (dirname(await this.manifest(v)) === this.overflowFolder()) await this.overflowJournalFence()
+        // Even a lost checkpoint reply makes staging-copy cleanup ineligible. Never
+        // infer absence of a journal from a rejected caller promise or missing plan.
+        delete this.drafts.get(v.id)!.stagedFrom
         // The parent must own this exact prepare->publish interval before durability.
         // Cancellation may lose the final reply even when the write completes.
         await this.check({

@@ -127,6 +127,10 @@ incomplete.
 
 ## Effective Bash approval
 
+The local PSS 42.0.2 patch rejects malformed request IDs at intake and names the reply
+after the request file the parent actually read. This backports the forwarding fixes
+from upstream commits `06f6202` and `0e40e44`; it does not change permission rules.
+
 PSS 42.0.2 preserves each forwarded asking Bash unit's child-computed spellings.
 The parent resolves those spellings against its rules without recomputing paths
 against the parent's cwd. Malformed forwarded spellings discard the access facts

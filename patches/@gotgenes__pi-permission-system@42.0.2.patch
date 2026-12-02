@@ -1,3 +1,32 @@
+diff --git a/src/authority/forwarding-io.ts b/src/authority/forwarding-io.ts
+--- a/src/authority/forwarding-io.ts
++++ b/src/authority/forwarding-io.ts
+@@ -543,6 +543,7 @@
+       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- JSON.parse can return null for the string "null"
+       !parsed ||
+       typeof parsed.id !== "string" ||
++      !/^[A-Za-z0-9._-]+$/.test(parsed.id) ||
+       typeof parsed.createdAt !== "number" ||
+       typeof parsed.requesterSessionId !== "string" ||
+       typeof parsed.targetSessionId !== "string" ||
+diff --git a/src/authority/forwarded-request-server.ts b/src/authority/forwarded-request-server.ts
+--- a/src/authority/forwarded-request-server.ts
++++ b/src/authority/forwarded-request-server.ts
+@@ -1,4 +1,4 @@
+-import { join } from "node:path";
++import { basename, join } from "node:path";
+ import type { DecisionBroadcaster } from "#src/logging/decision-reporter";
+ import type { DebugReviewLogger } from "#src/logging/session-logger";
+ import { buildForwardedAskPayload } from "#src/presentation/forwarded-ask-payload";
+@@ -389,7 +389,7 @@
+     currentSessionId: string,
+     decision: PermissionPromptDecision,
+   ): void {
+-    const responsePath = join(location.responsesDir, `${request.id}.json`);
++    const responsePath = join(location.responsesDir, basename(requestPath));
+     this.logger.review(
+       decision.approved
+         ? "forwarded_permission.approved"
 diff --git a/dist/public.d.ts b/dist/public.d.ts
 index ccdd2dcffa6b0f9234073a0353bb86f04cd38ade..7c8cc3db59007eb6417898f9c0cb24250fdf4780 100644
 --- a/dist/public.d.ts

@@ -198,6 +198,16 @@ export function validateReply(method: Method, inputValue: unknown, value: unknow
       ensure(hash(v.configHash) && digest(JSON.stringify(config)) === v.configHash)
       return
     }
+    case 'stageProposal': {
+      if (objectShape(value, ['alreadyCurrent', 'revision'])) {
+        const v = shape(value, ['alreadyCurrent', 'revision'])
+        ensure(v.alreadyCurrent === true && v.revision === input.revision)
+      } else {
+        const v = shape(value, ['view', 'base'])
+        ensure(uuid(v.view) && v.view !== input.target && v.base === input.revision)
+      }
+      return
+    }
     case 'create': {
       const v = shape(value, ['view', 'base'])
       ensure(uuid(v.view) && revision(v.base))
@@ -512,7 +522,12 @@ export function validateReply(method: Method, inputValue: unknown, value: unknow
       }
       const v = shape(value, ['plan'])
       validatePlan(v.plan)
-      ensure(method !== 'prepare' || v.plan.view === input.view)
+      ensure(
+        method !== 'prepare' ||
+          (v.plan.view === input.view &&
+            (input.expectedRevision === undefined ||
+              (v.plan.current === input.expectedRevision && v.plan.base === input.expectedRevision))),
+      )
       return
     }
     case 'fence': {

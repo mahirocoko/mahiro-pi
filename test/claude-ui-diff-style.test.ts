@@ -99,7 +99,7 @@ function contrast(foreground: string, background: string): number {
 }
 
 const pair = prepareDiff('-1 alpha OLD tail\n+1 alpha NEW tail\n 2 unmodified')!
-const plain = (lines: string[]) => lines.map(geometry.stripTerminalSequences)
+const plain = (lines: readonly string[]) => lines.map(geometry.stripTerminalSequences)
 
 for (const appearance of ['dark', 'light'] as const) {
   test(`${appearance} diff uses neutral, legible text and restores row backgrounds`, () => {

@@ -82,7 +82,7 @@ export function renderContext(overrides: Partial<ToolRenderContext> = {}): ToolR
 export function fixture(width: number): string[] {
   const lines = renderStartupHeader(
     {
-      version: '1.5.2',
+      version: '1.7.0',
       model: 'openai/gpt-fixture',
       effort: 'low',
       cwd: '/fixture/ภาษาไทย/👩🏽‍💻',

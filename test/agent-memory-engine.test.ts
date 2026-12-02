@@ -3316,6 +3316,132 @@ async function recoveryPlan(f: ReturnType<typeof fixture>) {
   assert.equal(Buffer.from(chunk.data, 'base64').toString('utf8'), '# Durable proposal\n')
   return plan
 }
+test('retained integration refuses partial edits, provenance drift, forgetting and changed HEAD at prepare', async () => {
+  const f = fixture(1)
+  const peer = new MemoryEngineController(f.root, f.env)
+  try {
+    const path = 'global/file-0.md'
+    const { configHash } = await peer.request('config', {}, f.context)
+    const file = f.store.snapshot().files[path]
+    const pending = await recoveryPlan(f)
+    const save = async (multiple: boolean) => {
+      const created = await peer.request(
+        'create',
+        { project: 'project', shared: true, retainIfBlocked: true },
+        f.context,
+      )
+      const body = file.text + 'Selected edit.\n'
+      await peer.request(
+        'edit',
+        {
+          view: created.view,
+          path,
+          expectedHash: digest(file.text),
+          text: body,
+          sources: ['proposed-source'],
+        },
+        f.context,
+      )
+      if (multiple)
+        await peer.request(
+          'edit',
+          { view: created.view, path: 'index.md', mode: 'append', text: 'Other edit' },
+          f.context,
+        )
+      await peer.request('ready', { view: created.view }, f.context)
+      assert.deepEqual(
+        await peer.request('prepare', { view: created.view, reviewed: [], retainIfBlocked: true }, f.context),
+        {
+          savedProposal: created.view,
+          committed: false,
+        },
+      )
+      return {
+        project: 'project',
+        configHash,
+        path,
+        target: created.view,
+        proposalHash: digest(body),
+        revision: created.base,
+      }
+    }
+    const one = await save(false)
+    const multi = await save(true)
+    await f.engine.retireUnpublished(pending.view, f.context)
+    const stage = (input: typeof one) => peer.request('stageProposal', input, f.context)
+    await assert.rejects(stage(multi), engineError({ reason: 'invalid-arguments' }))
+    await assert.rejects(stage({ ...one, project: 'other' }), engineError({ reason: 'invalid-arguments' }))
+    await assert.rejects(
+      peer.request('stageProposal', one, {
+        current: (targets) => !targets.logical.includes(path),
+      }),
+    )
+    // An anonymous fixture lock has no executor identity. Selection cannot remove it or treat it as drained.
+    const lock = join(f.root, '.lock')
+    mkdirSync(lock, { mode: 0o700 })
+    try {
+      await assert.rejects(stage(one), engineError({ reason: 'publication-blocked' }))
+      assert.deepEqual(readdirSync(lock), [])
+    } finally {
+      rmSync(lock, { recursive: true })
+    }
+    const retainedFile = join(f.root, '.views/.engine-v2/overflow-drafts', `${one.target}.json`)
+    const retainedBefore = readFileSync(retainedFile)
+    const journalled = await stage(one)
+    assert.ok('view' in journalled)
+    const prepared = await peer.request(
+      'prepare',
+      { view: journalled.view, reviewed: [], expectedRevision: one.revision },
+      f.context,
+    )
+    assert.ok('plan' in prepared)
+    const journalledFile = join(f.root, '.views/.engine-v2/drafts', `${journalled.view}.json`)
+    const journalledBefore = readFileSync(journalledFile)
+    await assert.rejects(peer.request('cancel', { view: journalled.view, stagedFrom: one.target }, f.context))
+    assert.deepEqual(readFileSync(journalledFile), journalledBefore)
+    await peer.retireUnpublished(journalled.view, f.context)
+    const ready = await stage(one)
+    assert.ok('view' in ready)
+    const readyFile = join(f.root, '.views/.engine-v2/drafts', `${ready.view}.json`)
+    const before = f.store.snapshot()
+    const winner = f.store.createView('project')
+    f.store.edit(winner, path, digest(file.text), file.text, ['concurrent-source'])
+    f.store.integrate(winner)
+    const changed = f.store.snapshot()
+    assert.notEqual(changed.revision, before.revision)
+    await assert.rejects(
+      peer.request(
+        'prepare',
+        {
+          view: ready.view,
+          reviewed: [],
+          expectedRevision: before.revision,
+        },
+        f.context,
+      ),
+      engineError({ reason: 'CAS' }),
+    )
+    const selection = { view: ready.view, stagedFrom: one.target }
+    await assert.rejects(peer.request('cancel', selection, { current: () => false }))
+    await assert.rejects(peer.request('cancel', { ...selection, stagedFrom: multi.target }, f.context))
+    assert.equal(parseDraft(readFileSync(readyFile, 'utf8')).state, 'ready')
+    await peer.request('cancel', selection, f.context)
+    assert.equal(parseDraft(readFileSync(readyFile, 'utf8')).state, 'cancelled')
+    assert.deepEqual(readFileSync(retainedFile), retainedBefore)
+    await assert.rejects(stage({ ...one, revision: changed.revision }), engineError({ reason: 'CAS' }))
+    assert.deepEqual(f.store.snapshot().files[path].sources, ['concurrent-source'])
+    f.store.forget(changed.revision, [], ['proposed-source'], 'project')
+    const forgotten = f.store.snapshot()
+    await assert.rejects(
+      stage({ ...one, revision: forgotten.revision }),
+      engineError({ reason: 'unknown', readInvalidation: 'forgetting' }),
+    )
+    assert.deepEqual(f.store.snapshot(), forgotten)
+  } finally {
+    await peer.close()
+    await f.close()
+  }
+})
 test('prepare refuses retained canonical lock before journal creation and cleanup preserves owner evidence', async () => {
   const f = fixture(0)
   try {

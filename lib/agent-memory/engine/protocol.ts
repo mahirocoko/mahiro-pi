@@ -229,8 +229,19 @@ export interface Operations {
     input: { project: string; target?: string; path?: string; offset?: number; limit?: number }
     output: Record<string, unknown>
   }
+  stageProposal: {
+    input: {
+      project: string
+      target: string
+      path: string
+      revision: string
+      proposalHash: string
+      configHash: string
+    }
+    output: { view: string; base: string } | { alreadyCurrent: true; revision: string }
+  }
   discard: { input: { project: string; target: string; revision: string }; output: { discarded: string } }
-  cancel: { input: { view: string }; output: { cancelled: true } }
+  cancel: { input: { view: string; stagedFrom?: string }; output: { cancelled: true } }
   create: {
     input: { project: string; shared?: boolean; ttlMs?: number; retainIfBlocked?: true }
     output: { view: string; base: string }
@@ -256,7 +267,13 @@ export interface Operations {
   }
   ready: { input: { view: string }; output: { ready: true } }
   prepare: {
-    input: { view: string; reviewed: string[]; allowShrink?: boolean; retainIfBlocked?: true }
+    input: {
+      view: string
+      reviewed: string[]
+      allowShrink?: boolean
+      retainIfBlocked?: true
+      expectedRevision?: string
+    }
     output: { plan: Plan } | { conflict: string[] } | { savedProposal: string; committed: false }
   }
   chunk: {
@@ -319,6 +336,7 @@ export const methods: Method[] = [
   'observe',
   'manage',
   'conflicts',
+  'stageProposal',
   'discard',
   'cancel',
   'create',
@@ -355,14 +373,15 @@ export function validateInput(method: Method, input: unknown) {
     observe: ['episode'],
     manage: ['action', 'project', 'revision', 'paths', 'sources', 'target', 'section', 'offset', 'limit'],
     conflicts: ['project', 'target', 'path', 'offset', 'limit'],
+    stageProposal: ['project', 'target', 'path', 'revision', 'proposalHash', 'configHash'],
     discard: ['project', 'target', 'revision'],
-    cancel: ['view'],
+    cancel: ['view', 'stagedFrom'],
     create: ['project', 'shared', 'ttlMs', 'retainIfBlocked'],
     read: ['view', 'selection'],
     headRead: ['project', 'shared', 'selection'],
     edit: ['view', 'path', 'expectedHash', 'text', 'sources', 'mode', 'oldText', 'newText', 'section'],
     ready: ['view'],
-    prepare: ['view', 'reviewed', 'allowShrink', 'retainIfBlocked'],
+    prepare: ['view', 'reviewed', 'allowShrink', 'retainIfBlocked', 'expectedRevision'],
     chunk: ['plan', 'digest', 'path', 'offset'],
     fence: ['plan', 'digest'],
     journal: ['plan', 'digest', 'receipt'],
@@ -418,6 +437,14 @@ export function validateInput(method: Method, input: unknown) {
     throw Error('Invalid projection scope')
   if ('view' in input && (typeof input.view !== 'string' || !uuidPattern.test(input.view)))
     throw Error('Invalid view handle')
+  if (
+    method === 'cancel' &&
+    input.stagedFrom !== undefined &&
+    (typeof input.stagedFrom !== 'string' ||
+      !uuidPattern.test(input.stagedFrom) ||
+      input.stagedFrom === input.view)
+  )
+    throw Error('Invalid staging-copy selection')
   if (['read', 'edit', 'ready', 'prepare', 'cancel'].includes(method) && !('view' in input))
     throw Error('View required')
   if (
@@ -496,6 +523,22 @@ export function validateInput(method: Method, input: unknown) {
     (typeof input.revision !== 'string' || !revisionPattern.test(input.revision))
   )
     throw Error('Invalid offline certification revision')
+  if (
+    method === 'stageProposal' &&
+    (typeof input.project !== 'string' ||
+      !idPattern.test(input.project) ||
+      typeof input.target !== 'string' ||
+      !uuidPattern.test(input.target) ||
+      typeof input.path !== 'string' ||
+      !allowedPath(input.path, input.project) ||
+      typeof input.revision !== 'string' ||
+      !revisionPattern.test(input.revision) ||
+      typeof input.configHash !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(input.configHash) ||
+      typeof input.proposalHash !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(input.proposalHash))
+  )
+    throw Error('Invalid retained proposal selection')
   if (['manage', 'conflicts', 'discard'].includes(method)) {
     if (typeof input.project !== 'string' || !idPattern.test(input.project))
       throw Error('Invalid management scope')
@@ -562,6 +605,8 @@ export function validateInput(method: Method, input: unknown) {
   if (
     method === 'prepare' &&
     (!Array.isArray(input.reviewed) ||
+      (input.expectedRevision !== undefined &&
+        (typeof input.expectedRevision !== 'string' || !revisionPattern.test(input.expectedRevision))) ||
       (input.retainIfBlocked !== undefined &&
         (input.retainIfBlocked !== true || input.reviewed.length !== 0)) ||
       (input.allowShrink !== undefined && typeof input.allowShrink !== 'boolean'))
