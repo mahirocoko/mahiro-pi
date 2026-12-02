@@ -8,10 +8,21 @@ import { engineEnvironment, gitSafety, privateDirectory, runGit, safePath } from
 import type { Plan, Receipt, Stage } from './protocol.ts'
 import { startGitMutation } from './native-git.ts'
 import { allowedPath, limits } from './schema.ts'
-import { reserveExecutor, executorOwnsLock } from './executor.ts'
-import { acquireOperationLock, operationLockContended, releaseOperationLock } from './owned-lock.ts'
+import { reserveExecutor, executorOwnsLock, withExecutorRelease } from './executor.ts'
+import {
+  acquireOperationLock,
+  operationLockContended,
+  releaseOperationLock,
+  verifyOperationLock,
+} from './owned-lock.ts'
 import type { LockOwner } from './operation.ts'
 import { recordMemoryDiagnostic } from '../../guards/memory-fixture.mjs'
+
+function releaseClaim(root: string, owner: LockOwner, context: OperationContext) {
+  return withExecutorRelease(root, owner.operation, owner.digest, owner.nonce, () =>
+    releaseOperationLock(root, owner, context),
+  )
+}
 
 export interface PublicationResult extends Receipt {
   mutated: boolean
@@ -22,6 +33,7 @@ export interface PublicationResult extends Receipt {
 // identity override, hook bypass, force cleanup, lock stealing or uncertain replay.
 export class MemoryPublisher {
   private busy = false
+  private interruptedClaim?: LockOwner
   private engine: MemoryEngineController
   private environment: NodeJS.ProcessEnv
   constructor(engine: MemoryEngineController, environment: NodeJS.ProcessEnv = engineEnvironment()) {
@@ -37,6 +49,7 @@ export class MemoryPublisher {
   }
   private async publishAdmitted(plan: Plan, context: OperationContext): Promise<PublicationResult> {
     if (this.busy) throw Error('Publication already in progress')
+    this.interruptedClaim = undefined
     if (!this.engine.ownsPlan(plan)) throw Error('Parent-owned prepared plan required')
     assertCurrent(context)
     this.engine.claimPlan(plan)
@@ -48,6 +61,7 @@ export class MemoryPublisher {
     let locked = false
     let lockAttempted = false // acquisition can create an anonymous lock before a durability error
     let lockOwner: LockOwner | undefined
+    let claimedBeforeStaging = false
     let output: PublicationResult | undefined
     let mutated = false
     let commitStarted = false
@@ -119,6 +133,7 @@ export class MemoryPublisher {
       }
       locked = true
       await this.engine.request('claim', { plan: plan.id, digest: plan.digest, owner: lockOwner }, context)
+      claimedBeforeStaging = true
       await fence()
       // The child preflight is advisory data; repeat dirty/index check under cross-process lock.
       await gitCheck()
@@ -168,6 +183,7 @@ export class MemoryPublisher {
             [parent],
             writes.map((change) => change.path),
           )
+          claimedBeforeStaging = false // First possible private staging mutation.
           await privateDirectory(parent, true)
           await syncDirectory(
             dirname(parent),
@@ -181,6 +197,8 @@ export class MemoryPublisher {
         })
         await runGit(root, ['check-ignore', '-q', '--', staging], engineEnvironment(this.environment))
       }
+      assertCurrent(context) // Includes deletion-only plans after the final ls-files read.
+      claimedBeforeStaging = false
       if (plan.changes.length) await journal({ stage: 'worktree_mutating' })
       for (let index = 0; index < plan.changes.length; index++) {
         if (index % 32 === 0) await fence()
@@ -343,29 +361,55 @@ export class MemoryPublisher {
       if (locked && lockOwner && receipt.stage !== 'unknown') {
         // A revoked owner does not bypass policy to clean up; leave lock for explicit recovery.
         try {
-          await releaseOperationLock(root, lockOwner, context)
+          await releaseClaim(root, lockOwner, context)
           if (output) output.lockRetained = false
         } catch {
           /* retain exact lock, never steal */
         }
       }
+      if (claimedBeforeStaging && lockOwner && receipt.stage === 'unknown' && output?.lockRetained)
+        this.interruptedClaim = lockOwner
       this.busy = false
       release?.()
     }
   }
+  // One-shot handoff to the same publisher's caller after publish() actually returned.
+  // No lookup by journal, PID, idle state, or another publisher's operation ID.
+  async settleInterruptedClaim(context: OperationContext): Promise<boolean> {
+    const owner = this.interruptedClaim
+    this.interruptedClaim = undefined
+    if (!owner || this.busy) return false
+    assertCurrent(context)
+    if (!executorOwnsLock(this.engine.root, owner.operation, owner.digest, owner.nonce))
+      throw Error('Interrupted publisher drain unavailable')
+    await verifyOperationLock(this.engine.root, owner, context)
+    await this.reconcileBound(owner.operation, owner.digest, context, owner.nonce)
+    return true // Claimed operation: never fall through to unprepared-view cancellation.
+  }
   async reconcileExisting(id: string, digest: string, context: OperationContext) {
+    return await this.reconcileBound(id, digest, context)
+  }
+  private async reconcileBound(id: string, digest: string, context: OperationContext, claimNonce?: string) {
     if (context.admission) {
       if (context.admission.root !== this.engine.root) throw Error('Memory admission root mismatch')
-      return await context.admission.run(() => this.reconcileAdmitted(id, digest, context), context)
+      return await context.admission.run(
+        () => this.reconcileAdmitted(id, digest, context, claimNonce),
+        context,
+      )
     }
-    return await this.reconcileAdmitted(id, digest, context)
+    return await this.reconcileAdmitted(id, digest, context, claimNonce)
   }
-  private async reconcileAdmitted(id: string, digest: string, context: OperationContext) {
+  private async reconcileAdmitted(
+    id: string,
+    digest: string,
+    context: OperationContext,
+    claimNonce?: string,
+  ) {
     assertCurrent(context)
     const release = context.hold?.({ reconciliation: this, id })
     try {
       await context.barrier?.()
-      const result = await this.engine.request('recover', { plan: id, digest }, context)
+      const result = await this.engine.request('recover', { plan: id, digest, claimNonce }, context)
       assertCurrent(context)
       let lockRetained = result.lockPresent
       // Observed commit is NOT executor quiescence or authority to remove its lock.
@@ -375,7 +419,7 @@ export class MemoryPublisher {
         executorOwnsLock(this.engine.root, id, digest, result.owner.nonce)
       ) {
         try {
-          await releaseOperationLock(this.engine.root, result.owner, context)
+          await releaseClaim(this.engine.root, result.owner, context)
           lockRetained = false
         } catch {
           /* retain */

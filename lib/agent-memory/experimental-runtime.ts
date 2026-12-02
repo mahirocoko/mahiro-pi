@@ -1599,6 +1599,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
             )
             armDeadline(publicationDeadline)
             let integrated = false
+            const publisher = new MemoryPublisher(f.engine)
             try {
               if (!writerRecordCompleted(record, value.ready) || !value.ready) {
                 attempt.finish(
@@ -1616,7 +1617,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
                 attempt.finish('conflict')
                 throw Error('Native proposal conflict retained')
               }
-              const result = await new MemoryPublisher(f.engine).publish(prepared.plan, jobContext)
+              const result = await publisher.publish(prepared.plan, jobContext)
               if (result.stage !== 'reconciled_committed')
                 throw Error('Native integration unavailable; proposal retained')
               assertCurrent(jobContext)
@@ -1631,10 +1632,8 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
               }
               attempt.finish('integration-unavailable')
               if (token === epoch && job === own) lastError = 'worker-integration-unavailable'
-              // Foreground cancellation revokes job authority, not permission to adopt an
-              // uncertain operation. Only this controller's pre-write owner can prove a
-              // never-published prepare drained. Obtain fresh primary authority, fenced to
-              // the original runtime/root/generation; retirement never performs cleanup.
+              // The cancelled job cannot clean up. Reauthorize the original primary binding.
+              // A joined pre-staging claim and a never-published prepare are distinct proofs.
               try {
                 if (active && token === epoch && binding === writerBinding) {
                   const cleanup = await resolve(ctx, 'agent_memory_manage', 'write')
@@ -1646,8 +1645,10 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
                     cleanup.access.kind === 'primary' &&
                     cleanupCurrent(targets)
                   assertCurrent(cleanup.context)
-                  await f.engine.retireUnpublished(value.view, cleanup.context)
-                  await f.engine.request('cancel', { view: value.view }, cleanup.context).catch(() => {})
+                  if (!(await publisher.settleInterruptedClaim(cleanup.context))) {
+                    await f.engine.retireUnpublished(value.view, cleanup.context)
+                    await f.engine.request('cancel', { view: value.view }, cleanup.context).catch(() => {})
+                  }
                 }
               } catch {
                 // Lost authority/CAS/channel/operation evidence remains unknown, never replayed.

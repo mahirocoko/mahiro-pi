@@ -285,7 +285,7 @@ export interface Operations {
   claim: { input: { plan: string; digest: string; owner: LockOwner }; output: { recorded: true } }
   reconcile: { input: { plan: string; digest: string }; output: Receipt }
   recover: {
-    input: { plan: string; digest: string }
+    input: { plan: string; digest: string; claimNonce?: string }
     output: { receipt: Receipt; owner: LockOwner | null; sequence: number; lockPresent: boolean }
   }
   stats: { input: Record<string, never>; output: Counters }
@@ -387,10 +387,16 @@ export function validateInput(method: Method, input: unknown) {
     journal: ['plan', 'digest', 'receipt'],
     claim: ['plan', 'digest', 'owner'],
     reconcile: ['plan', 'digest'],
-    recover: ['plan', 'digest'],
+    recover: ['plan', 'digest', 'claimNonce'],
     stats: [],
   }
   if (!objectShape(input, keys[method])) throw Error('Invalid engine input')
+  if (
+    method === 'recover' &&
+    input.claimNonce !== undefined &&
+    (typeof input.claimNonce !== 'string' || !uuidPattern.test(input.claimNonce))
+  )
+    throw Error('Invalid interrupted claim')
   if (
     method === 'knowledgeHistory' &&
     (Object.keys(input).length !== 4 ||

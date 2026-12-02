@@ -1136,6 +1136,94 @@ test('foreground cancellation after publication admission does not use never-pub
   }
 })
 
+for (const scenario of ['clean', 'revoked', 'explicit-first']) {
+  test(`foreground cancellation of a claimed pre-staging writer: ${scenario}`, async (t) => {
+    const f = fixture()
+    const other = new MemoryEngineController(f.root)
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    try {
+      await f.emit('session_start')
+      await f.turn('cancel after lock claim', 25)
+      const engine = f.binding()!.value.engine
+      const before = f.store.snapshot()
+      const lock = join(f.root, '.lock/owner.json')
+      const request = engine.request.bind(engine)
+      let operation: Plan | undefined
+      let claimed = false
+      let paused = false
+      let terminalRecord: Buffer | undefined
+      const journal = () => join(f.root, '.views/.engine-v2/journal', `${operation!.id}.json`)
+      const delayed: typeof engine.request = async (method, input, context) => {
+        if (
+          scenario === 'explicit-first' &&
+          method === 'recover' &&
+          'claimNonce' in input &&
+          input.claimNonce
+        ) {
+          await f.runtime.run(
+            'agent_memory_manage',
+            { action: 'reconcile', target: operation!.id, revision: operation!.digest },
+            f.ctx,
+          )
+          terminalRecord = readFileSync(journal())
+          mkdirSync(join(f.root, '.lock'), { mode: 0o700 }) // Subsequent unrelated lock, never ours.
+        }
+        const result = await request(method, input, context)
+        if (method === 'prepare' && 'plan' in result) {
+          validatePlan(result.plan)
+          operation = result.plan
+        }
+        if (method === 'claim') claimed = true
+        if (method === 'fence' && claimed && !paused) {
+          paused = true
+          await gate
+        }
+        return result
+      }
+      t.mock.method(engine, 'request', delayed)
+      const finishing = f.finish('completed')
+      await until(() => paused)
+      const owner = readFileSync(lock)
+      await f.emit('input', { source: 'rpc', text: 'continue foreground work' })
+      if (scenario === 'revoked') f.revoke()
+      const context = { current: () => true }
+      const early = await other.request('status', {}, context)
+      assert.ok(early.pendingOperations.some((p) => p.id === operation!.id))
+      assert.deepEqual(readFileSync(lock), owner, 'no cleanup while publisher is still in flight')
+      release()
+      await finishing
+      const after = await other.request('status', {}, context)
+      assert.equal(
+        after.pendingOperations.some((p) => p.id === operation!.id),
+        scenario === 'revoked',
+      )
+      if (scenario === 'explicit-first') {
+        assert.ok(terminalRecord)
+        assert.deepEqual(readFileSync(journal()), terminalRecord)
+        assert.equal(existsSync(join(f.root, '.lock')), true)
+        assert.deepEqual(f.store.snapshot(), before)
+      } else if (scenario === 'clean') {
+        assert.equal(existsSync(join(f.root, '.lock')), false)
+        assert.deepEqual(f.store.snapshot(), before, 'old content was neither published nor replayed')
+        const saved = (await f.runtime.run(
+          'agent_memory_manage',
+          { action: 'remember', text: 'Later explicit note.' },
+          f.ctx,
+        )) as { remembered?: boolean }
+        assert.equal(saved.remembered, true)
+      } else assert.deepEqual(readFileSync(lock), owner, 'revoked authority cannot clean up')
+    } finally {
+      release()
+      t.mock.restoreAll()
+      await other.close()
+      await f.close()
+    }
+  })
+}
+
 test('foreground cancellation after the real commit retains publication evidence for exact recovery', async (t) => {
   const f = fixture()
   let release = () => {}

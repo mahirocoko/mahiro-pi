@@ -930,8 +930,15 @@ Recovered plans never gain publish, chunk or resume capability. Unknown outcomes
 retain evidence and block new canonical publication; no commit replay, lock stealing or
 uncertain eviction is provided. A same-process executor drain reference, not a
 PID or parent death, is required to establish quiescence. Observing the expected
-commit alone does not authorize removal of its exact lock. Revocation/crash during
-an operation-record CAS update can also retain its private `.cas` directory;
+commit alone does not authorize removal of its exact lock.
+
+If an automatic writer is interrupted after its lock claim is recorded but before staging can start,
+the original publisher can hand off that exact claim after all its work has joined. The primary
+rechecks write authority for the original binding and reconciles without retrying the cancelled write.
+Other Pi sessions can stay open. No such handoff is reconstructed after restart, a lost claim reply,
+or entry into staging; it does not recover an older lock whose executor is unknown.
+
+Revocation/crash during an operation-record CAS update can also retain its private `.cas` directory;
 subsequent reconciliation refuses that collision rather than stealing it, even
 when the expected commit is observable. There is no automatic CAS repair or
 universal crash-recovery claim. Authorized committed reads and projection remain

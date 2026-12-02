@@ -2096,7 +2096,7 @@ export class MemoryDataEngine {
     if (await this.canonicalLockPresent())
       throw memoryFailure('publication-blocked', 'Publication lock retained; proposal retained')
   }
-  private async exactLock(owner: LockOwner | null): Promise<boolean> {
+  private async exactLock(owner: LockOwner | null, allowAbsent = true): Promise<boolean> {
     const lock = join(this.root, '.lock')
     await this.gate([lock, join(lock, 'owner.json')])
     try {
@@ -2104,7 +2104,7 @@ export class MemoryDataEngine {
       try {
         s = await lstat(lock)
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return allowAbsent
         throw error
       }
       if (!owner || !s.isDirectory() || s.mode & 0o077 || `${s.dev}:${s.ino}` !== owner.directory)
@@ -3354,10 +3354,28 @@ export class MemoryDataEngine {
       case 'recover': {
         const args = input as Input<'recover'>
         const record = await this.loadOperation(args.plan, args.digest)
+        // A late automatic handoff must not reclassify an explicitly settled operation.
+        // updateOperation compares the entire snapshot again under the journal CAS.
+        if (
+          args.claimNonce !== undefined &&
+          (!drained ||
+            record.owner?.nonce !== args.claimNonce ||
+            !['prepared', 'unknown'].includes(record.receipt.stage) ||
+            !(await this.exactLock(record.owner, false)))
+        )
+          throw memoryFailure('CAS', 'Interrupted claim no longer pending')
         const receipt: Receipt =
           ((neverStarted || unpublished) && record.owner === null) || (await this.exactLock(record.owner))
             ? await this.outcome(record, drained, unpublished, neverStarted)
             : { stage: 'unknown', detail: 'Operation lock unknown or replaced' }
+        if (
+          args.claimNonce !== undefined &&
+          (receipt.stage !== 'not_committed_dirty' ||
+            receipt.revision !== record.immutable.plan.current ||
+            receipt.indexDirty !== false ||
+            receipt.worktreeDirty !== false)
+        )
+          throw memoryFailure('CAS', 'Interrupted publication is not an unchanged clean abort')
         const next = await this.updateOperation(record, receipt)
         const cached = this.plans.get(args.plan)
         if (
