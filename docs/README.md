@@ -47,6 +47,7 @@
 
 - [Development and release](development.md) — scoped fast/focused checks, explicit heavy release tiers,
   disposable fixture ownership, whole-state budget and source artifacts.
+- [v0.19.1 source release record](releases/0.19.1.md) — faster offline memory recovery without archive re-nesting, TTY progress reporting and faster reflection capacity checks.
 - [v0.19.0 source release record](releases/0.19.0.md) — durable explicit Memory saves, selected proposal integration and the Pi 1.7.0 tested baseline.
 - [v0.18.0 source release record](releases/0.18.0.md) — opt-in Trim-2 log previews, Main-reviewed skill revisions and Learned Skills in Memory Palace.
 - [v0.17.2 source release record](releases/0.17.2.md) — recover a verified commit after an interrupted memory publication.
