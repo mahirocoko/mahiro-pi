@@ -1371,11 +1371,11 @@ test('paused empty-plan publisher blocks fresh-controller admission with a nonte
     // A second controller must not admit either a fresh draft or an already-ready draft.
     await assert.rejects(
       newer.request('create', { project: 'project', shared: true }, f.context),
-      engineError(),
+      engineError({ reason: 'publication-blocked' }),
     )
     await assert.rejects(
       newer.request('prepare', { view: newView.view, reviewed: [] }, f.context),
-      engineError(),
+      engineError({ reason: 'publication-blocked' }),
     )
     assert.deepEqual(readFileSync(journalPath), before, 'refused admission preserves old intent')
     assert.equal(f.git('rev-parse', 'HEAD'), oldPlan.current)
@@ -3463,7 +3463,7 @@ test('prepare refuses retained canonical lock before journal creation and cleanu
     const names = readdirSync(join(f.root, '.views/.engine-v2/journal'))
     await assert.rejects(
       f.engine.request('prepare', { view: next.view, reviewed: [] }, f.context),
-      engineError(),
+      engineError({ reason: 'publication-blocked' }),
     )
     assert.deepEqual(readdirSync(join(f.root, '.views/.engine-v2/journal')), names)
     assert.deepEqual(readFileSync(readyPath), readyBytes)
@@ -3860,7 +3860,10 @@ for (const stop of ['commit_started', 'head_observed', 'reconciled_committed']) 
       assert.equal(projection.core, '# Durable proposal\n')
       const journalBeforeCreate = readFileSync(journal)
       const lockBeforeCreate = readFileSync(join(f.root, '.lock', 'owner.json'))
-      await assert.rejects(fresh.request('create', { project: 'project' }, f.context), engineError())
+      await assert.rejects(
+        fresh.request('create', { project: 'project' }, f.context),
+        engineError({ reason: 'publication-blocked' }),
+      )
       assert.deepEqual(readFileSync(journal), journalBeforeCreate)
       assert.deepEqual(readFileSync(join(f.root, '.lock', 'owner.json')), lockBeforeCreate)
       assert.equal(existsSync(`${journal}.cas`), true, 'failed create never steals retained CAS')
@@ -4038,7 +4041,10 @@ test('owned lock parent fsync EIO retains anonymous lock and HEAD-only reads; no
     const lockIdentity = lstatSync(join(f.root, '.lock')).ino
     const journal = join(f.root, '.views', '.engine-v2', 'journal', `${plan.id}.json`)
     const journalBeforeCreate = readFileSync(journal)
-    await assert.rejects(f.engine.request('create', { project: 'project' }, f.context), engineError())
+    await assert.rejects(
+      f.engine.request('create', { project: 'project' }, f.context),
+      engineError({ reason: 'publication-blocked' }),
+    )
     assert.equal(lstatSync(join(f.root, '.lock')).ino, lockIdentity, 'anonymous lock is not replaced')
     assert.deepEqual(readFileSync(journal), journalBeforeCreate)
     assert.equal(f.git('rev-parse', 'HEAD'), before)
@@ -4096,7 +4102,10 @@ test('hook-altered publication stays unknown; sealed contention never alters for
       const journalBeforeCreate = readFileSync(journal)
       const headBeforeCreate = f.git('rev-parse', 'HEAD')
       if (stage === 'unknown')
-        await assert.rejects(f.engine.request('create', { project: 'project' }, f.context), engineError())
+        await assert.rejects(
+          f.engine.request('create', { project: 'project' }, f.context),
+          engineError({ reason: 'publication-blocked' }),
+        )
       else {
         const created = await f.engine.request('create', { project: 'project' }, f.context)
         assert.ok(created.view, 'never-started failure does not block draft admission')

@@ -3376,6 +3376,20 @@ export class MemoryDataEngine {
             receipt.worktreeDirty !== false)
         )
           throw memoryFailure('CAS', 'Interrupted publication is not an unchanged clean abort')
+        // A previously certified clean abort is historical, not a new observation.
+        // Keep it byte-exact; only a matching, still-held lock can need release.
+        // Never infer drain from the durable receipt or let a later HEAD reopen it.
+        if (
+          record.owner &&
+          record.receipt.stage === 'not_committed_dirty' &&
+          record.receipt.revision === record.immutable.plan.current &&
+          record.receipt.indexDirty === false &&
+          record.receipt.worktreeDirty === false
+        ) {
+          if (!same(receipt, record.receipt) || !drained || !(await this.exactLock(record.owner, false)))
+            throw memoryFailure('CAS', 'Clean abort already settled; no current lock release certified')
+          return { receipt, owner: record.owner, sequence: record.sequence, lockPresent: true }
+        }
         const next = await this.updateOperation(record, receipt)
         const cached = this.plans.get(args.plan)
         if (

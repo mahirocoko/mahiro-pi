@@ -250,6 +250,7 @@ test('the Todos command retains the RPC selector fallback and one branch journal
   let selectorCalls = 0
   Object.assign(f.ctx, { mode: 'rpc' })
   Object.assign(f.ctx.ui, {
+    setStatus() {},
     async select() {
       selectorCalls++
       return selections.shift()

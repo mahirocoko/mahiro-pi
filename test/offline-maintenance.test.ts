@@ -1883,7 +1883,14 @@ test('reviewed resume repairs tracked privacy after interruption between Git res
       },
     }
     const preview = await f.inspect()
-    await assert.rejects(f.apply(preview, interrupted), /authority/)
+    // Exercise Git's 0644 intermediate even when the test runner inherits umask 077.
+    // The fixture lives inside a private tmp directory; restore the mask before resume.
+    const previousMask = process.umask(0o022)
+    try {
+      await assert.rejects(f.apply(preview, interrupted), /authority/)
+    } finally {
+      process.umask(previousMask)
+    }
     assert.equal(stopped, true)
     assert.equal(lstatSync(join(f.root, 'Core.md')).mode & 0o777, 0o644)
     const checkpoint = await f.inspect()

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import {
   existsSync,
   mkdtempSync,
@@ -1208,6 +1209,36 @@ for (const scenario of ['clean', 'revoked', 'explicit-first']) {
       } else if (scenario === 'clean') {
         assert.equal(existsSync(join(f.root, '.lock')), false)
         assert.deepEqual(f.store.snapshot(), before, 'old content was neither published nor replayed')
+        const settled = readFileSync(journal())
+        const controller = new URL('../lib/agent-memory/engine/controller.ts', import.meta.url).href
+        const publisher = new URL('../lib/agent-memory/engine/publisher.ts', import.meta.url).href
+        // An independent OS process cannot use the original process's executor registry.
+        execFileSync(
+          process.execPath,
+          [
+            '--input-type=module',
+            '-e',
+            `
+          import assert from 'node:assert/strict';
+          import { MemoryEngineController } from ${JSON.stringify(controller)};
+          import { MemoryPublisher } from ${JSON.stringify(publisher)};
+          import { memoryFailureCode } from ${JSON.stringify(new URL('../lib/agent-memory/reasons.ts', import.meta.url).href)};
+          const [root,id,digest] = process.argv.slice(1);
+          const engine = new MemoryEngineController(root);
+          try { await assert.rejects(new MemoryPublisher(engine).reconcileExisting(id,digest,{current:()=>true}), e => memoryFailureCode(e).reason === 'CAS') }
+          finally { await engine.close() }
+        `,
+            f.root,
+            operation!.id,
+            operation!.digest,
+          ],
+          { timeout: 20000 },
+        )
+        assert.deepEqual(
+          readFileSync(journal()),
+          settled,
+          'delayed explicit recovery cannot reopen a clean abort',
+        )
         const saved = (await f.runtime.run(
           'agent_memory_manage',
           { action: 'remember', text: 'Later explicit note.' },
