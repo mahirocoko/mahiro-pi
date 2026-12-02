@@ -1287,9 +1287,12 @@ the same 8-MiB record bound as the online engine and ledger reads use the config
 
 Before any restoration or quarantine, the owner durably creates and independently
 verifies a streamed, copied (not hardlinked) **full private byte archive** under
-`<root>/.views/.maintenance/<transaction>/snapshot`. Only that transaction's own
-workspace and coordination marker are excluded from recursion; existing archives
-are included. Fixed ceilings are 131,072 inventory entries, 8 GiB total, 256 MiB
+`<root>/.views/.maintenance/<transaction>/snapshot`. The coordination marker and
+`<root>/.views/.maintenance` (including earlier archives) are excluded from new
+snapshots so repeated recoveries stay linear and earlier archives remain untouched
+in place, while legacy checkpoints created with embedded prior archives remain
+resumable. Existing `.views/.maintenance` directories still require private non-link
+directory checks before scanning. Fixed ceilings are 131,072 inventory entries, 8 GiB total, 256 MiB
 per file and 64 MiB for the private recovery plan. Links, special files,
 external/incomplete Git object storage, resource failure, revocation or changed
 source bytes refuse. It rechecks the full source fingerprint and kernel holders
@@ -1321,7 +1324,10 @@ process/output bounds and operator cancellation remain, while a valid large
 archive is allowed to finish naturally. It persists `completed` before releasing
 the marker. The operator returns that validated maintenance receipt directly; it
 does not add a post-operation ordinary status/projection request that could turn
-a completed mutation into an ambiguous timeout. Loaded-runtime verification is a
+a completed mutation into an ambiguous timeout. When `stderr` is an interactive TTY,
+the CLI also prints bounded closed-schema progress lines (`phase`, `completed`, `total`,
+with zero paths or private payloads) delivered over IPC; `stdout` remains strict JSON
+and non-TTY `stderr` remains strict JSON diagnostics. Loaded-runtime verification is a
 separate gate. A crash, unknown checkpoint or permission loss retains evidence and
 the barrier. Inspect again,
 review the new checkpoint fingerprint, then explicitly `offline-resume`; there is

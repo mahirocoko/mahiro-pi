@@ -19,6 +19,42 @@ import {
 import { draftArchiveMaintenance } from './offline-draft-archive.ts'
 import { episodeRecoveryMaintenance } from './offline-episode-recovery.ts'
 import { offlineResetFailure, type OfflineResetFailureCode } from '../reasons.ts'
+import type {
+  OfflineMaintenanceProgress,
+  OfflineProgressPhase,
+  ProgressObserver,
+} from '../offline-bootstrap.ts'
+
+type ReportProgress = (phase: OfflineProgressPhase, completed?: number, total?: number) => void
+
+function createProgressReporter(onProgress?: ProgressObserver): ReportProgress {
+  if (!onProgress) return () => {}
+  let lastPhase: OfflineProgressPhase | undefined
+  let lastCompleted: number | undefined
+  let lastAt = 0
+  return (phase, completed, total) => {
+    const now = Date.now()
+    const phaseChanged = phase !== lastPhase
+    const finished =
+      total !== undefined && completed !== undefined && completed === total && completed !== lastCompleted
+    if (!phaseChanged && !finished) {
+      if (completed === undefined || (completed - (lastCompleted ?? 0) < 128 && now - lastAt < 250)) return
+    }
+    lastPhase = phase
+    lastCompleted = completed
+    lastAt = now
+    const event: OfflineMaintenanceProgress = {
+      phase,
+      ...(completed !== undefined ? { completed } : {}),
+      ...(total !== undefined ? { total } : {}),
+    }
+    try {
+      onProgress(event)
+    } catch {
+      // Progress reporting never interrupts recovery.
+    }
+  }
+}
 
 // Explicit cooperative offline adoption only. This is NOT executor drain or normal reconciliation.
 export const maintenanceMarker = '.views/.maintenance-active.json'
@@ -192,15 +228,21 @@ export async function syncDirectory(path: string, context: OperationContext) {
     }
   }
 }
-export async function fileHash(
+const rootExclusions = (plan: Pick<Plan, 'root' | 'entries'>, work: string) =>
+  plan.entries.some((e) => within(e.path, container))
+    ? [maintenanceMarker, relative(plan.root, work)]
+    : [maintenanceMarker, container]
+
+async function hashFile(
   path: string,
   context: OperationContext,
+  gateEachBoundary: boolean,
 ): Promise<{ hash: string; size: number }> {
-  await gate(context, [path])
+  if (gateEachBoundary) await gate(context, [path])
   const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
   let failed = false
   try {
-    await gate(context, [path])
+    if (gateEachBoundary) await gate(context, [path])
     const before = await fd.stat()
     if (!before.isFile() || before.nlink !== 1 || before.size > bounds.file)
       throw Error('Offline inventory unsafe file or resource bound')
@@ -208,14 +250,14 @@ export async function fileHash(
     const buffer = Buffer.alloc(65536)
     let size = 0
     while (true) {
-      await gate(context, [path])
+      if (size >= buffer.length) await gate(context, [path])
       const { bytesRead } = await fd.read(buffer, 0, buffer.length, null)
       if (!bytesRead) break
       size += bytesRead
       if (size > bounds.file) throw Error('Offline inventory file bound')
       digest.update(buffer.subarray(0, bytesRead))
     }
-    await gate(context, [path])
+    if (gateEachBoundary) await gate(context, [path])
     const after = await fd.stat()
     if (
       identity(before) !== identity(after) ||
@@ -237,41 +279,61 @@ export async function fileHash(
     }
   }
 }
-async function inventory(root: string, context: OperationContext, excluded: string[] = []): Promise<Entry[]> {
+export async function fileHash(
+  path: string,
+  context: OperationContext,
+): Promise<{ hash: string; size: number }> {
+  return await hashFile(path, context, true)
+}
+async function inventory(
+  root: string,
+  context: OperationContext,
+  excluded: string[] = [],
+  onCount?: (count: number) => void,
+): Promise<Entry[]> {
   await safePath(root)
   const entries: Entry[] = []
   const pending = ['.']
   let total = 0
   while (pending.length) {
-    const path = pending.pop()!
-    if (excluded.some((p) => within(path, p))) continue
-    const physical = path === '.' ? root : join(root, path)
-    await gate(context, [physical])
-    const s = await lstat(physical)
-    if (s.isSymbolicLink() || (!s.isFile() && !s.isDirectory()) || (s.isFile() && s.nlink !== 1))
-      throw Error('Offline inventory refuses links or special files')
-    const entry: Entry = {
-      path,
-      kind: s.isDirectory() ? 'directory' : 'file',
-      identity: identity(s),
-      mode: s.mode & 0o777,
-      size: 0,
+    const batch: { path: string; physical: string }[] = []
+    while (pending.length && batch.length < 32) {
+      const path = pending.pop()!
+      if (excluded.some((p) => within(path, p))) continue
+      batch.push({ path, physical: path === '.' ? root : join(root, path) })
     }
-    if (s.isFile()) {
-      Object.assign(entry, await fileHash(physical, context))
-      total += entry.size
-      if (total > bounds.bytes) throw Error('Offline inventory byte bound')
-    } else {
-      await gate(context, [physical])
-      const names = await readdir(physical)
-      if (names.length + pending.length + entries.length > bounds.entries)
-        throw Error('Offline inventory entry bound')
-      for (const name of names) pending.push(path === '.' ? name : `${path}/${name}`)
+    if (!batch.length) continue
+    const physicals = batch.map((item) => item.physical)
+    await gate(context, physicals)
+    for (let index = 0; index < batch.length; index++) {
+      const { path, physical } = batch[index]!
+      const s = await lstat(physical)
+      if (s.isSymbolicLink() || (!s.isFile() && !s.isDirectory()) || (s.isFile() && s.nlink !== 1))
+        throw Error('Offline inventory refuses links or special files')
+      const entry: Entry = {
+        path,
+        kind: s.isDirectory() ? 'directory' : 'file',
+        identity: identity(s),
+        mode: s.mode & 0o777,
+        size: 0,
+      }
+      if (s.isFile()) {
+        Object.assign(entry, await hashFile(physical, context, false))
+        total += entry.size
+        if (total > bounds.bytes) throw Error('Offline inventory byte bound')
+      } else {
+        const names = await readdir(physical)
+        if (names.length + pending.length + (batch.length - 1 - index) + entries.length > bounds.entries)
+          throw Error('Offline inventory entry bound')
+        for (const name of names) pending.push(path === '.' ? name : `${path}/${name}`)
+      }
+      // Container may first be created by this transaction. Excluding it here prevents exponential
+      // archive-of-archive growth across repeated recoveries while retaining earlier snapshots in place.
+      if (path !== container) entries.push(entry)
+      if (entries.length > bounds.entries) throw Error('Offline inventory entry bound')
     }
-    // Container may first be created by this transaction. Its contents (including ALL old archives)
-    // are still inventoried. Directory times/atime are never a freshness substitute for file bytes.
-    if (path !== container) entries.push(entry)
-    if (entries.length > bounds.entries) throw Error('Offline inventory entry bound')
+    await gate(context, physicals)
+    onCount?.(entries.length)
   }
   return entries.sort((a, b) => a.path.localeCompare(b.path, 'en'))
 }
@@ -474,12 +536,21 @@ async function verifyOwnerlessUnknown(
     throw Error('Offline ownerless unknown requires unchanged config and a later descendant HEAD')
   await cleanHead(root, plan.head, plan.entries, context)
 }
-async function review(root: string, context: OperationContext): Promise<Omit<Plan, 'id'>> {
+async function review(
+  root: string,
+  context: OperationContext,
+  progress?: ReportProgress,
+): Promise<Omit<Plan, 'id'>> {
   let phase: OfflineResetFailureCode = 'recovery-layout'
   try {
-    return await reviewEvidence(root, context, (next) => {
-      phase = next
-    })
+    return await reviewEvidence(
+      root,
+      context,
+      (next) => {
+        phase = next
+      },
+      progress,
+    )
   } catch (error) {
     // Closed source-owned phase only; never expose exception text or private entries.
     throw offlineResetFailure(error, phase)
@@ -489,9 +560,16 @@ async function reviewEvidence(
   root: string,
   context: OperationContext,
   phase: (next: OfflineResetFailureCode) => void,
+  progress?: ReportProgress,
 ): Promise<Omit<Plan, 'id'>> {
   await privateDirectory(root)
-  const entries = await inventory(root, context, [maintenanceMarker]).catch((error) => {
+  if (await present(join(root, '.views'), context)) {
+    await privateDirectory(join(root, '.views'))
+    if (await present(join(root, container), context)) await privateDirectory(join(root, container))
+  }
+  const entries = await inventory(root, context, [maintenanceMarker, container], (completed) =>
+    progress?.('inspecting', completed),
+  ).catch((error) => {
     throw offlineResetFailure(error, 'scan')
   })
   const entry = (path: string) => entries.find((e) => e.path === path)
@@ -1013,20 +1091,25 @@ export async function copyFile(
   if ((await fileHash(destination, context)).hash !== expected.hash)
     throw Error('Archive independent verification failed')
 }
-async function archive(plan: Plan, work: string, context: OperationContext) {
+async function archive(plan: Plan, work: string, context: OperationContext, progress?: ReportProgress) {
   const root = join(work, 'snapshot')
   await makeDirectory(root, context)
-  for (const entry of plan.entries) {
-    if (entry.path === '.') continue
-    const path = join(root, entry.path)
-    if (entry.kind === 'directory') await makeDirectory(path, context)
-    else await copyFile(join(plan.root, entry.path), path, work, entry, context)
+  for (let index = 0; index < plan.entries.length; index++) {
+    const entry = plan.entries[index]!
+    if (entry.path !== '.') {
+      const path = join(root, entry.path)
+      if (entry.kind === 'directory') await makeDirectory(path, context)
+      else await copyFile(join(plan.root, entry.path), path, work, entry, context)
+    }
+    progress?.('archiving', index + 1, plan.entries.length)
   }
-  await verifyArchive(plan, work, context)
+  await verifyArchive(plan, work, context, progress)
   await syncDirectory(root, context)
 }
-async function verifyArchive(plan: Plan, work: string, context: OperationContext) {
-  const actual = await inventory(join(work, 'snapshot'), context)
+async function verifyArchive(plan: Plan, work: string, context: OperationContext, progress?: ReportProgress) {
+  const actual = await inventory(join(work, 'snapshot'), context, [], (completed) =>
+    progress?.('verifying-archive', completed, plan.entries.length),
+  )
   if (actual.some((e) => e.mode !== (e.kind === 'directory' ? 0o700 : 0o600)))
     throw Error('Archive must remain private independent storage')
   const content = (entries: Entry[]) =>
@@ -1237,7 +1320,13 @@ async function restoreWorktree(plan: Plan, context: OperationContext) {
   if ((await currentWorktree(plan, context)).size)
     throw Error('Offline operation worktree restoration incomplete')
 }
-async function verifyActive(plan: Plan, work: string, context: OperationContext, allowMoves: boolean) {
+async function verifyActive(
+  plan: Plan,
+  work: string,
+  context: OperationContext,
+  allowMoves: boolean,
+  progress?: ReportProgress,
+) {
   const original = plan.entries
   const expected = new Map(original.map((e) => [e.path, e]))
   const dirty = await currentWorktree(plan, context)
@@ -1263,9 +1352,12 @@ async function verifyActive(plan: Plan, work: string, context: OperationContext,
       for (const entry of subtree) expected.delete(entry.path)
     }
   }
-  const active = (await inventory(plan.root, context, [maintenanceMarker, relative(plan.root, work)])).filter(
-    (entry) => !restored.has(entry.path),
-  )
+  if (await present(join(plan.root, container), context)) await privateDirectory(join(plan.root, container))
+  const active = (
+    await inventory(plan.root, context, rootExclusions(plan, work), (completed) =>
+      progress?.('verifying-active', completed, plan.entries.length),
+    )
+  ).filter((entry) => !restored.has(entry.path))
   if (allowMoves && plan.draft && plan.outcome !== 'retained-committed') {
     const current = active.find((e) => e.path === plan.draft)
     const before = expected.get(plan.draft)!
@@ -1359,7 +1451,7 @@ async function settleMarkerPublication(root: string, context: OperationContext, 
   await unlink(source)
   await syncDirectory(dirname(source), context)
 }
-async function loadTransaction(root: string, context: OperationContext) {
+async function loadTransaction(root: string, context: OperationContext, progress?: ReportProgress) {
   const interruptedPublication = await settleMarkerPublication(root, context)
   const markerRaw = interruptedPublication ?? (await read(root, maintenanceMarker, 1024, context))
   const marker = JSON.parse(markerRaw)
@@ -1555,8 +1647,15 @@ async function loadTransaction(root: string, context: OperationContext) {
     plan.entries.reduce((n, e) => n + e.size, 0) > bounds.bytes
   )
     throw Error('Offline checkpoint is not the narrow typed adoption contract')
-  const active = await inventory(root, context, [maintenanceMarker, relative(root, work)])
-  const workspace = await inventory(work, context, interruptedPublication ? ['marker-publication.json'] : [])
+  const active = await inventory(root, context, rootExclusions(plan, work), (completed) =>
+    progress?.('inspecting', completed),
+  )
+  const workspace = await inventory(
+    work,
+    context,
+    interruptedPublication ? ['marker-publication.json'] : [],
+    (completed) => progress?.('inspecting', active.length + completed),
+  )
   const digest = hash(
     JSON.stringify({
       marker: hash(markerRaw),
@@ -1587,6 +1686,7 @@ async function finish(
   work: string,
   engine: MemoryEngineController,
   context: OperationContext,
+  progress?: ReportProgress,
 ) {
   const markerPath = join(plan.root, maintenanceMarker)
   await gate(context, [markerPath])
@@ -1598,34 +1698,42 @@ async function finish(
     state = { ...state, phase }
     await durableJSON(join(work, 'state.json'), state, context)
   }
-  await verifyActive(plan, work, context, state.phase !== 'prepared' && state.phase !== 'archived')
+  await verifyActive(plan, work, context, state.phase !== 'prepared' && state.phase !== 'archived', progress)
   if (state.phase === 'prepared') {
     await inspectHolders(plan.root, engine, context)
-    await archive(plan, work, context)
-    await verifyActive(plan, work, context, false)
+    await archive(plan, work, context, progress)
+    await verifyActive(plan, work, context, false, progress)
     await save('archived')
-  } else await verifyArchive(plan, work, context)
+  } else await verifyArchive(plan, work, context, progress)
   // Kernel inspection and complete source hash recheck occur AFTER durable independent archive,
   // BEFORE the first destructive relocation. Assurance is not a sensor or a drain reference.
   await inspectHolders(plan.root, engine, context)
-  await verifyActive(plan, work, context, state.phase !== 'archived')
+  await verifyActive(plan, work, context, state.phase !== 'archived', progress)
   if (state.phase !== 'completed') {
-    if (plan.outcome === 'unknown' && plan.owner === null)
+    if (plan.outcome === 'unknown' && plan.owner === null) {
+      progress?.('certifying')
       await engine.request('offlineCertify', { revision: plan.head }, context)
+    }
     await save('quarantining')
     await restoreWorktree(plan, context)
-    await verifyActive(plan, work, context, true)
-    for (const path of plan.moves) {
+    await verifyActive(plan, work, context, true, progress)
+    progress?.('quarantining', 0, plan.moves.length)
+    for (let index = 0; index < plan.moves.length; index++) {
+      const path = plan.moves[index]!
       const source = join(plan.root, path)
       const destination = join(work, 'quarantine', path)
-      if (await present(destination, context)) continue // verifyActive already validated exact original identity/bytes
+      if (await present(destination, context)) {
+        progress?.('quarantining', index + 1, plan.moves.length)
+        continue // verifyActive already validated exact original identity/bytes
+      }
       await makeDirectory(dirname(destination), context)
       await inspectHolders(plan.root, engine, context)
-      await verifyActive(plan, work, context, true)
+      await verifyActive(plan, work, context, true, progress)
       await gate(context, [source, destination, dirname(source), dirname(destination)])
       await rename(source, destination)
       await syncDirectory(dirname(destination), context)
       await syncDirectory(dirname(source), context)
+      progress?.('quarantining', index + 1, plan.moves.length)
     }
     if (plan.draft && plan.outcome !== 'retained-committed') {
       const text = await conflictBytes(plan, work, context)
@@ -1633,13 +1741,15 @@ async function finish(
       await gate(context, [join(plan.root, plan.draft)])
       await replacePrivate(join(plan.root, plan.draft), text, context, work)
     }
-    await verifyArchive(plan, work, context)
-    await verifyActive(plan, work, context, true)
+    await verifyArchive(plan, work, context, progress)
+    await verifyActive(plan, work, context, true, progress)
     const status = (
       await git(plan.root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], context)
     ).length
     if (status) throw Error('Offline active tracked/index state not clean')
-    const active = await inventory(plan.root, context, [maintenanceMarker, relative(plan.root, work)])
+    const active = await inventory(plan.root, context, rootExclusions(plan, work), (completed) =>
+      progress?.('verifying-active', completed, plan.entries.length),
+    )
     const remainingJournal = active.filter((e) => dirname(e.path) === journal)
     await proposalPath(plan.root, active, plan.operation.view, context)
     if (!admissionAvailable(active, remainingJournal.length, plan.draft))
@@ -1652,10 +1762,12 @@ async function finish(
         throw Error('Offline adoption HOLD: unresolved active admission record')
     }
     // Use the existing owner's cold committed certification, without creating/evicting a view.
+    progress?.('certifying')
     await engine.request('offlineCertify', { revision: plan.head }, context)
-    await verifyActive(plan, work, context, true)
+    await verifyActive(plan, work, context, true, progress)
     await save('completed') // durable disposition BEFORE releasing admission barrier
   }
+  progress?.('completing')
   await gate(context, [markerPath])
   if (
     identity(await lstat(markerPath)) !== markerIdentity ||
@@ -1701,7 +1813,9 @@ export async function offlineMaintenance(
   engine: MemoryEngineController,
   context: OperationContext,
   request: MaintenanceRequest,
+  onProgress?: ProgressObserver,
 ) {
+  const progress = createProgressReporter(onProgress)
   const episode = await episodeRecoveryMaintenance(engine, context, request)
   if (episode) return episode
   const drafted = await draftArchiveMaintenance(engine, context, request)
@@ -1709,7 +1823,7 @@ export async function offlineMaintenance(
   const root = engine.root
   await gate(context, [root, join(root, maintenanceMarker)])
   if (await present(join(root, maintenanceMarker), context)) {
-    const tx = await loadTransaction(root, context)
+    const tx = await loadTransaction(root, context, progress)
     if (request.action === 'offline-inspect')
       return {
         target: tx.plan.id,
@@ -1731,14 +1845,16 @@ export async function offlineMaintenance(
       throw Error('Explicit reviewed offline checkpoint resume required')
     // Only an explicitly reviewed, write-authorized resume may repair an interrupted publication.
     await settleMarkerPublication(root, context, true)
-    return await finish(tx.plan, tx.state, tx.work, engine, context)
+    return await finish(tx.plan, tx.state, tx.work, engine, context, progress)
   }
   if (request.action === 'offline-resume') throw Error('Offline maintenance marker absent; no replay')
-  const reviewed = await review(root, context).catch((error) => {
+  const reviewed = await review(root, context, progress).catch((error) => {
     throw offlineResetFailure(error, 'fingerprint')
   })
-  if (reviewed.outcome === 'unknown' && reviewed.owner === null)
+  if (reviewed.outcome === 'unknown' && reviewed.owner === null) {
+    progress('certifying')
     await engine.request('offlineCertify', { revision: reviewed.head }, context)
+  }
   const revision = hash(JSON.stringify(reviewed))
   if (request.action === 'offline-inspect') {
     await inspectHolders(root, engine, context)
@@ -1825,5 +1941,5 @@ export async function offlineMaintenance(
   await settleMarkerPublication(root, context, true)
   for (const path of [maintenanceMarker, relative(root, work)])
     await git(root, ['check-ignore', '--quiet', '--', path], context)
-  return await finish(plan, state, work, engine, context)
+  return await finish(plan, state, work, engine, context, progress)
 }

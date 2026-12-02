@@ -24,6 +24,10 @@ import {
   offlineAssurance,
   maintenanceMarker,
 } from '../lib/agent-memory/engine/offline-maintenance.ts'
+import {
+  parseOfflineProgress,
+  type OfflineMaintenanceProgress,
+} from '../lib/agent-memory/offline-bootstrap.ts'
 import { createMemoryStore } from '../lib/agent-memory/store.ts'
 import { parseOperation } from '../lib/agent-memory/engine/operation.ts'
 import { MemoryPublisher } from '../lib/agent-memory/engine/publisher.ts'
@@ -2225,6 +2229,238 @@ test('fixed archive inventory resource ceilings refuse before marker or blocker 
     assert.equal(existsSync(join(f.root, '.lock')), true)
     assert.equal(existsSync(f.path), true)
     assert.equal(existsSync(join(f.root, maintenanceMarker)), false)
+  } finally {
+    await f.close()
+  }
+})
+
+test('repeated offline recovery excludes prior .views/.maintenance archives and keeps them byte-identical', {
+  skip: !kernelAvailable,
+}, async () => {
+  const f = await fixture()
+  try {
+    const p1 = await f.inspect()
+    const r1 = await f.apply(p1)
+    const work1 = join(f.root, '.views/.maintenance', r1.target!)
+    const firstArchive = new Map<string, Buffer>()
+    const collect = (folder: string) => {
+      for (const name of readdirSync(folder)) {
+        const physical = join(folder, name)
+        if (lstatSync(physical).isDirectory()) collect(physical)
+        else firstArchive.set(physical.slice(work1.length + 1), readFileSync(physical))
+      }
+    }
+    collect(work1)
+    assert.ok(firstArchive.size > 0)
+
+    const view2 = await f.engine.request('create', { project: 'fixture', shared: true }, f.context)
+    await f.engine.request(
+      'edit',
+      {
+        view: view2.view,
+        path: 'Core.md',
+        expectedHash: createHash('sha256')
+          .update(readFileSync(join(f.root, 'Core.md')))
+          .digest('hex'),
+        text: '# Second proposal\nNot activated.\n',
+        sources: [],
+      },
+      f.context,
+    )
+    await f.engine.request('ready', { view: view2.view }, f.context)
+    const prepared2 = await f.engine.request('prepare', { view: view2.view, reviewed: [] }, f.context)
+    assert.ok('plan' in prepared2)
+    const journal2 = join(f.root, '.views/.engine-v2/journal', `${prepared2.plan.id}.json`)
+    const record2 = parseOperation(readFileSync(journal2, 'utf8'))
+    mkdirSync(join(f.root, '.lock'), { mode: 0o700 })
+    const lockStat = lstatSync(join(f.root, '.lock'))
+    const owner2 = {
+      version: 1 as const,
+      operation: prepared2.plan.id,
+      digest: prepared2.plan.digest,
+      nonce: randomUUID(),
+      directory: `${lockStat.dev}:${lockStat.ino}`,
+    }
+    writeFileSync(join(f.root, '.lock/owner.json'), JSON.stringify(owner2), { mode: 0o600 })
+    const unknown2 = { ...record2, sequence: 3, owner: owner2, receipt: { stage: 'unknown' as const } }
+    parseOperation(JSON.stringify(unknown2))
+    writeFileSync(journal2, `${JSON.stringify(unknown2)}\n`, { mode: 0o600 })
+
+    const p2 = await f.inspect()
+    const r2 = await f.apply(p2)
+    const work2 = join(f.root, '.views/.maintenance', r2.target!)
+    assert.equal(existsSync(join(work2, 'snapshot/.views/.maintenance')), false)
+    for (const [rel, bytes] of firstArchive) assert.deepEqual(readFileSync(join(work1, rel)), bytes, rel)
+  } finally {
+    await f.close()
+  }
+})
+
+test('symlink at .views/.maintenance is refused before marker or lock mutation', {
+  skip: !kernelAvailable,
+}, async () => {
+  const f = await fixture()
+  try {
+    const ext = join(f.directory, 'external-maintenance')
+    mkdirSync(ext, { mode: 0o700 })
+    symlinkSync(ext, join(f.root, '.views/.maintenance'))
+    await assert.rejects(f.inspect(), /Linked path refused/)
+    assert.equal(existsSync(join(f.root, '.lock')), true)
+    assert.equal(existsSync(f.path), true)
+    assert.equal(existsSync(join(f.root, maintenanceMarker)), false)
+  } finally {
+    await f.close()
+  }
+})
+
+test('offlineMaintenance emits closed-schema payload-free progress events across recovery phases', {
+  skip: !kernelAvailable,
+}, async () => {
+  const f = await fixture()
+  try {
+    const events: OfflineMaintenanceProgress[] = []
+    const preview = await offlineMaintenance(f.engine, f.context, { action: 'offline-inspect' }, (event) =>
+      events.push(event),
+    )
+    assert.ok('revision' in preview)
+    const result = await offlineMaintenance(
+      f.engine,
+      f.context,
+      {
+        action: 'offline-adopt',
+        target: preview.target,
+        revision: preview.revision,
+        offline: offlineAssurance,
+      },
+      (event) => events.push(event),
+    )
+    assert.equal('disposition' in result && result.disposition, 'manually-adopted-prior-outcome-unknown')
+    for (const event of events) assert.deepEqual(parseOfflineProgress(event), event)
+    const phases = new Set(events.map((event) => event.phase))
+    for (const expected of [
+      'inspecting',
+      'archiving',
+      'verifying-archive',
+      'quarantining',
+      'verifying-active',
+      'certifying',
+      'completing',
+    ] as const)
+      assert.ok(phases.has(expected), `missing progress phase: ${expected}`)
+    const serialized = JSON.stringify(events)
+    for (const forbidden of [f.root, 'Core.md', 'Preserved core', 'Private proposal'])
+      assert.equal(serialized.includes(forbidden), false, `leaked ${forbidden}`)
+  } finally {
+    await f.close()
+  }
+})
+
+test('legacy prepared checkpoint containing prior .views/.maintenance entries remains resumable', {
+  skip: !kernelAvailable,
+}, async () => {
+  const f = await fixture()
+  try {
+    const priorId = randomUUID()
+    const priorFile = join(f.root, '.views/.maintenance', priorId, 'snapshot/Core.md')
+    mkdirSync(dirname(priorFile), { recursive: true, mode: 0o700 })
+    writeFileSync(priorFile, 'prior archive bytes', { mode: 0o600 })
+
+    const preview = await f.inspect()
+    assert.ok('operation' in preview && preview.operation)
+    const txId = randomUUID()
+    const workRel = `.views/.maintenance/${txId}`
+    const work = join(f.root, workRel)
+    mkdirSync(work, { recursive: true, mode: 0o700 })
+
+    const legacyEntries: {
+      path: string
+      kind: 'file' | 'directory'
+      identity: string
+      mode: number
+      size: number
+      hash?: string
+    }[] = []
+    const scan = (dir: string, rel: string) => {
+      const s = lstatSync(dir)
+      if (rel !== '.views/.maintenance') {
+        legacyEntries.push({
+          path: rel,
+          kind: 'directory',
+          identity: `${s.dev}:${s.ino}`,
+          mode: s.mode & 0o777,
+          size: 0,
+        })
+      }
+      for (const name of readdirSync(dir)) {
+        const childRel = rel === '.' ? name : `${rel}/${name}`
+        if (childRel === maintenanceMarker || childRel === workRel) continue
+        const physical = join(dir, name)
+        const cs = lstatSync(physical)
+        if (cs.isDirectory()) scan(physical, childRel)
+        else {
+          const bytes = readFileSync(physical)
+          legacyEntries.push({
+            path: childRel,
+            kind: 'file',
+            identity: `${cs.dev}:${cs.ino}`,
+            mode: cs.mode & 0o777,
+            size: bytes.length,
+            hash: createHash('sha256').update(bytes).digest('hex'),
+          })
+        }
+      }
+    }
+    scan(f.root, '.')
+    legacyEntries.sort((a, b) => a.path.localeCompare(b.path, 'en'))
+
+    const configText = readFileSync(join(f.root, 'config.json'), 'utf8')
+    const plan = {
+      version: 1,
+      id: txId,
+      root: f.root,
+      entries: legacyEntries,
+      head: preview.head,
+      configSemantic: createHash('sha256')
+        .update(JSON.stringify(JSON.parse(configText)))
+        .digest('hex'),
+      owner: preview.owner,
+      operation: preview.operation,
+      outcome: 'unknown',
+      moves: preview.artifacts,
+      worktree: [],
+      draft: `.views/.engine-v2/drafts/${preview.operation.view}.json`,
+      counts: preview.counts,
+    }
+    const planRaw = `${JSON.stringify(plan)}\n`
+    const state = {
+      version: 1,
+      phase: 'prepared',
+      planHash: createHash('sha256').update(planRaw).digest('hex'),
+      disposition: 'manually-adopted-prior-outcome-unknown',
+    }
+    writeFileSync(join(work, 'plan.json'), planRaw, { mode: 0o600 })
+    writeFileSync(join(work, 'state.json'), `${JSON.stringify(state)}\n`, { mode: 0o600 })
+    writeFileSync(join(f.root, maintenanceMarker), `${JSON.stringify({ version: 1, id: txId })}\n`, {
+      mode: 0o600,
+    })
+
+    const checkpoint = await f.inspect()
+    assert.equal('phase' in checkpoint && checkpoint.phase, 'prepared')
+    assert.equal(checkpoint.target, txId)
+    const resumed = await offlineMaintenance(f.engine, f.context, {
+      action: 'offline-resume',
+      target: checkpoint.target,
+      revision: checkpoint.revision,
+      offline: offlineAssurance,
+    })
+    assert.equal('disposition' in resumed && resumed.disposition, 'manually-adopted-prior-outcome-unknown')
+    assert.equal(existsSync(join(f.root, '.lock')), false)
+    assert.equal(existsSync(join(f.root, maintenanceMarker)), false)
+    assert.equal(
+      readFileSync(join(work, 'snapshot/.views/.maintenance', priorId, 'snapshot/Core.md'), 'utf8'),
+      'prior archive bytes',
+    )
+    assert.equal(readFileSync(priorFile, 'utf8'), 'prior archive bytes')
   } finally {
     await f.close()
   }

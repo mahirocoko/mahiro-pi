@@ -443,7 +443,27 @@ export default async function activateKernel(pi: ExtensionAPI) {
                 throw Error('Ephemeral headless primary maintenance owner required')
               const access = validateMemoryAccess(tool, ctx, root, operation, root, true).access
               if (access.kind !== 'primary') throw Error('Primary maintenance owner required')
-              for (const target of targets) validateMemoryAccess(tool, ctx, root, operation, target, true)
+              if (targets.length) {
+                const service = getPermissionsService(sessionId)
+                if (!service) throw new Error('Managed memory requires separate existing permission')
+                const surfaces =
+                  operation === 'read' ? ['read', 'path_read'] : ['read', 'path_read', 'path_write', 'write']
+                for (const target of targets) {
+                  if (
+                    typeof target !== 'string' ||
+                    !isAbsolute(target) ||
+                    target !== resolve(target) ||
+                    (target !== root && !target.startsWith(`${root}/`))
+                  )
+                    throw new Error('Managed memory path unavailable')
+                  if (target === root) continue
+                  for (const surface of surfaces) {
+                    const decision = service.checkPermission(surface, target)
+                    if (decision?.matchedPattern !== undefined && decision.state !== 'allow')
+                      throw Error('Managed memory path authority required')
+                  }
+                }
+              }
               return { kind: 'primary' }
             },
             assertTargets(tool, ctx, root, operation, targets) {

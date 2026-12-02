@@ -5,6 +5,7 @@ import { realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readBootstrapFile } from './lib/bootstrap.ts'
+import { formatOfflineProgress, parseOfflineProgress } from './lib/agent-memory/offline-bootstrap.ts'
 
 let resetting = false
 let resetApply = false
@@ -215,9 +216,15 @@ try {
       MAHIRO_BOOTSTRAP_REQUEST: JSON.stringify(request),
     },
     shell: false,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   })
   stage = 'native-process'
+  child.on('message', (message) => {
+    if (!process.stderr.isTTY) return
+    const valid = parseOfflineProgress(message, true)
+    if (!valid) return
+    process.stderr.write(`${formatOfflineProgress(valid)}\n`)
+  })
   const chunks = []
   const diagnostics = []
   let bytes = 0

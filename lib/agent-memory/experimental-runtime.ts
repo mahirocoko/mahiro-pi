@@ -33,7 +33,7 @@ import type { EngineWorkerValue, MemoryABIV2 } from './experimental-contracts.ts
 import { memoryCurationDoctrine } from './guidance.ts'
 import { buildMemoryInvocationContext, type MemoryProjectionReceipt } from './invocation-context.ts'
 import type { KnowledgeHistory } from './knowledge-history.ts'
-import { isOfflineMaintenanceSession } from './offline-bootstrap.ts'
+import { isOfflineMaintenanceSession, reportOfflineMaintenanceProgress } from './offline-bootstrap.ts'
 import { buildPalaceDiagnostic, type PalaceDiagnostic } from './palace-diagnostic.ts'
 import { buildPalaceHandoff } from './palace-handoff.ts'
 import { primaryDelegationDoctrine } from './prompt.ts'
@@ -651,25 +651,28 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
           !abi.trustedTool(tool)
         )
           return false
-        const access = maintenance
-          ? resetCheck(resetDiagnostics, 'maintenance-authority', () =>
-              abi.maintenanceAccess(tool, ctx, root, operation, []),
+        // Identical logical/physical target within this synchronous call is one PSS check, not a cache.
+        const paths = [...new Set([...targets.physical, ...targets.logical.map((path) => join(root, path))])]
+        if (maintenance) {
+          const access = resetCheck(resetDiagnostics, 'maintenance-authority', () =>
+            abi.maintenanceAccess(tool, ctx, root, operation, paths.slice(0, 32)),
+          )
+          if (expected && access.kind !== expected.kind) return false
+          for (let start = 32; start < paths.length; start += 32)
+            resetCheck(resetDiagnostics, 'maintenance-authority', () =>
+              abi.maintenanceAccess(tool, ctx, root, operation, paths.slice(start, start + 32)),
             )
-          : abi.assertAccess(tool, ctx, root, operation)
+          return true
+        }
+        const access = abi.assertAccess(tool, ctx, root, operation)
         if (
           expected &&
           (access.kind !== expected.kind ||
             (access.kind === 'worker' && expected.kind === 'worker' && access.value !== expected.value))
         )
           return false
-        // Identical logical/physical target within this synchronous call is one PSS check, not a cache.
-        const paths = [...new Set([...targets.physical, ...targets.logical.map((path) => join(root, path))])]
         for (let start = 0; start < paths.length; start += 32)
-          if (maintenance)
-            resetCheck(resetDiagnostics, 'maintenance-authority', () =>
-              abi.maintenanceAccess(tool, ctx, root, operation, paths.slice(start, start + 32)),
-            )
-          else abi.assertTargets(tool, ctx, root, operation, paths.slice(start, start + 32))
+          abi.assertTargets(tool, ctx, root, operation, paths.slice(start, start + 32))
         return true
       },
     }
@@ -1956,11 +1959,11 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
           throw offlineResetFailure(Error('Exact standard profile root required'), 'standard-root')
         return await offlineReset(f.engine, context, args as unknown as ResetRequest)
       }
-      return await offlineMaintenance(f.engine, context, args as unknown as MaintenanceRequest).catch(
-        (error) => {
-          throw offlineResetFailure(error, 'recovery-plan')
-        },
-      )
+      return await offlineMaintenance(f.engine, context, args as unknown as MaintenanceRequest, (event) =>
+        reportOfflineMaintenanceProgress(ctx.sessionManager.getSessionId(), event),
+      ).catch((error) => {
+        throw offlineResetFailure(error, 'recovery-plan')
+      })
     }
     if (
       name === 'agent_memory_manage' &&
