@@ -1178,6 +1178,10 @@ test('foreground cancellation after the real commit retains publication evidence
     assert.equal(JSON.parse(readFileSync(recordPath, 'utf8')).receipt.stage, 'head_observed')
     assert.ok(existsSync(join(f.root, '.lock')), 'revoked publisher does not clean its lock')
     assert.deepEqual(f.store.snapshot(), committed, 'cancellation is not rollback or safe-unpublished proof')
+    const blocked = (await f.runtime.run('agent_memory_manage', { action: 'status' }, f.ctx)) as {
+      publicationBlocker?: string
+    }
+    assert.equal(blocked.publicationBlocker, 'pending-publication')
     const recovered = (await f.runtime.run(
       'agent_memory_manage',
       {
@@ -1190,6 +1194,15 @@ test('foreground cancellation after the real commit retains publication evidence
     assert.equal(recovered.stage, 'reconciled_committed')
     assert.equal(recovered.lockRetained, false)
     assert.deepEqual(f.store.snapshot(), committed, 'recovery observes the exact commit without replay')
+    const settled = (await f.runtime.run('agent_memory_manage', { action: 'status' }, f.ctx)) as {
+      publicationBlocker?: string
+    }
+    assert.equal(settled.publicationBlocker, undefined)
+    writeFileSync(join(f.root, '.lock'), 'unclassified lock entry', { mode: 0o600 })
+    const retainedEntry = (await f.runtime.run('agent_memory_manage', { action: 'status' }, f.ctx)) as {
+      publicationBlocker?: string
+    }
+    assert.equal(retainedEntry.publicationBlocker, 'operation-lock')
     assert.equal(f.spawns.length, 1)
   } finally {
     release()

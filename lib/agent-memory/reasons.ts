@@ -7,6 +7,7 @@ export type MemoryReason =
   | 'CAS'
   | 'retention'
   | 'draft'
+  | 'publication-blocked'
   | 'offline-only'
   | 'invalid-arguments'
   | 'out-of-scope'
@@ -96,6 +97,8 @@ export function publicMemoryError(error: unknown, read = false): Error {
       'lossless retention guard refused the proposal; published knowledge not replaced — pass allowShrink: true to agent_memory_commit if intentional, or archive details to reference/',
     draft:
       'primary draft expired, scope/configuration changed, or creation pending; proposal preserved; explicit owner review required',
+    'publication-blocked':
+      'a prior publication, journal checkpoint or operation lock blocks writes; check /mh-memory status and follow supported recovery without replay',
     'offline-only': 'reset requires the explicit native offline operator, not an active primary session',
     'invalid-arguments':
       'invalid arguments or mutually exclusive read selectors; check required fields and mode limits',
@@ -134,6 +137,7 @@ export function decodeMemoryFailure(value: unknown): Error {
       'CAS',
       'retention',
       'draft',
+      'publication-blocked',
       'offline-only',
       'invalid-arguments',
       'out-of-scope',

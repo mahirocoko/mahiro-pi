@@ -92,7 +92,7 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
       }
       if (subcommand === 'help') {
         ctx.ui.notify(
-          'Memory: /mh-memory status diagnoses prerequisites without requiring storage. /mh-memory capacity is the idle count-only storage diagnostic and can run after a successful status; it returns no names, paths, record bodies, or cleanup handle. A model tool turn is not idle. /mh-memory retained-preview classifies retained draft manifests without archiving, unlinking, or proving another controller is idle; safe candidates stay zero while cross-controller exclusion is unproven. /mh-memory cleanup cancels any active uncommitted primary draft, retires unpublished controller plans and ownerless prepared journals, and reclaims terminal/expired drafts, journals and unreferenced overlay blobs. /mh-memory retire permanently fences this primary memory generation and waits for its actual registered continuations, controller, publication and holds, without stopping foreground work or unrelated agents. It does not prove global root quiescence or repair uncertain operations; ABI1 and older owners report unsupported. /mh-memory prepared-retire [status] accepts only strict ownerless-prepared or locked-prepared publication evidence. With no argument it drains this capable memory generation and returns an exact offline-required target/revision handoff, without a new maintenance marker, archive, quarantine or global-quiescence claim; status only inspects. Legacy/mixed-version roots still require coordinated offline recovery. /mh-memory doctor returns engine-specific JSON diagnostics. /mh-memory palace exports one persistent private file:// ABI2 HTML snapshot containing every authorized committed Markdown body in Markdown and Raw views, bounded invocation metadata and one offset-zero history page. Captured associations are non-atomic and non-replayable; history diffs remain scoped and bounded. Exported bytes cannot be revoked by close or retirement and must be removed by the user when no longer needed. Use /mh-memory palace close to cancel an in-progress export (not delete snapshots), or /mh-memory palace json for the legacy structural/link/view/episode JSON diagnostic. /mh-memory remember <text> appends a concise durable note to system/human/notes.md. /mh-memory dream dispatches background reflection on unreviewed episodes. /mh-memory init seeds non-destructive tiered v2 layout and migrates legacy blocks. agent_memory_manage status adds authorized automatic On/Off, draft/publication and latest attempt. Policy reconciliation requires current revision/config and actual process-local drain; unknown operations require owner review, not lock stealing. A private draft or writer-ready checkpoint is not publication: only the healthy parent integrates successful completion and context activates on the next request. Installation/route changes need explicit approval and a fresh session; no provider inference or credentials are resolved by status.',
+          'Memory: /mh-memory status diagnoses prerequisites without requiring storage. /mh-memory capacity is the idle count-only storage diagnostic and can run after a successful status; it returns no names, paths, record bodies, or cleanup handle. A model tool turn is not idle. /mh-memory retained-preview classifies retained draft manifests without archiving, unlinking, or proving another controller is idle; safe candidates stay zero while cross-controller exclusion is unproven. /mh-memory cleanup cancels any active uncommitted primary draft, retires unpublished controller plans and ownerless prepared journals, and reclaims terminal/expired drafts, journals and unreferenced overlay blobs. /mh-memory retire permanently fences this primary memory generation and waits for its actual registered continuations, controller, publication and holds, without stopping foreground work or unrelated agents. It does not prove global root quiescence or repair uncertain operations; ABI1 and older owners report unsupported. /mh-memory prepared-retire [status] accepts only strict ownerless-prepared or locked-prepared publication evidence. With no argument it drains this capable memory generation and returns an exact offline-required target/revision handoff, without a new maintenance marker, archive, quarantine or global-quiescence claim; status only inspects. Legacy/mixed-version roots still require coordinated offline recovery. /mh-memory doctor returns engine-specific JSON diagnostics. /mh-memory palace exports one persistent private file:// ABI2 HTML snapshot containing every authorized committed Markdown body in Markdown and Raw views, bounded invocation metadata and one offset-zero history page. Captured associations are non-atomic and non-replayable; history diffs remain scoped and bounded. Exported bytes cannot be revoked by close or retirement and must be removed by the user when no longer needed. Use /mh-memory palace close to cancel an in-progress export (not delete snapshots), or /mh-memory palace json for the legacy structural/link/view/episode JSON diagnostic. /mh-memory remember [--path <memory.md>] <text> appends a concise note to the named file or system/human/notes.md. A savedProposal is retained across sessions but is not committed or active in context. /mh-memory dream dispatches background reflection on unreviewed episodes. /mh-memory init seeds non-destructive tiered v2 layout and migrates legacy blocks. agent_memory_manage status adds authorized automatic On/Off, draft/publication and latest attempt. Policy reconciliation requires current revision/config and actual process-local drain; unknown operations require owner review, not lock stealing. A private draft or writer-ready checkpoint is not publication: only the healthy parent integrates successful completion and context activates on the next request. Installation/route changes need explicit approval and a fresh session; no provider inference or credentials are resolved by status.',
           'info',
         )
         return
@@ -345,12 +345,28 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
           return
         }
         if (subcommand === 'remember') {
-          if (!restText) {
-            ctx.ui.notify('Usage: /mh-memory remember <concise durable note>', 'warning')
+          const named = rest[0] === '--path'
+          const text = named ? rest.slice(2).join(' ') : restText
+          if (!text) {
+            ctx.ui.notify('Usage: /mh-memory remember [--path <memory.md>] <concise durable note>', 'warning')
             return
           }
-          const result = await runtime.run('agent_memory_manage', { action: 'remember', text: restText }, ctx)
-          if (result && typeof result === 'object' && 'remembered' in result && result.remembered === true) {
+          const result = await runtime.run(
+            'agent_memory_manage',
+            {
+              action: 'remember',
+              text,
+              ...(named ? { path: rest[1] } : {}),
+            },
+            ctx,
+          )
+          if (
+            !named &&
+            result &&
+            typeof result === 'object' &&
+            'remembered' in result &&
+            result.remembered === true
+          ) {
             const notePreview = restText.slice(0, 1500)
             await runtime
               .run(

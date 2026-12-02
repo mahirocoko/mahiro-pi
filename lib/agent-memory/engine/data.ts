@@ -24,7 +24,7 @@ import {
   snapshotDigest,
   structureDigest,
 } from '../palace-structure.ts'
-import { memoryFailure, memoryFailureStage, type MemoryFailureStage } from '../reasons.ts'
+import { memoryFailure, memoryFailureCode, memoryFailureStage, type MemoryFailureStage } from '../reasons.ts'
 import {
   buildMemoryPalace,
   childDirectoryPaths,
@@ -365,6 +365,9 @@ export class MemoryDataEngine {
   private async overflowManifests() {
     const folder = this.overflowFolder()
     const slots = join(folder, 'slots')
+    // Each owner is permanent and precedes its manifest. Snapshot manifests first
+    // so an admission between scans cannot look like an ownerless published file.
+    const entries = await this.boundedEntries(folder, overflowLimit * 3 + 1)
     const owners = new Set<string>()
     for (const name of await this.boundedEntries(slots, overflowLimit)) {
       if (!/^(?:[0-2][0-9]|3[01])$/.test(name)) throw Error('Invalid overflow admission slot')
@@ -380,7 +383,7 @@ export class MemoryDataEngine {
       }
     }
     const manifests: { id: string; physical: string; overflow: true }[] = []
-    for (const name of await this.boundedEntries(folder, overflowLimit * 3 + 1)) {
+    for (const name of entries) {
       if (name === 'slots' || /^[a-f0-9-]{36}\.json\.[a-f0-9-]{36}\.tmp$/.test(name)) continue
       const id = name.slice(0, -5)
       if (!name.endsWith('.json') || !uuidPattern.test(id) || !owners.has(id))
@@ -423,14 +426,18 @@ export class MemoryDataEngine {
     if (names.length >= overflowJournalCutoff)
       throw memoryFailure('capacity', 'Overflow admission requires shared journal headroom')
   }
-  private async reserveOverflow(id: string) {
+  private async reserveOverflow(id: string, retainOnly: boolean) {
     await this.overflowJournalFence()
     await this.overflowManifests()
     const slots = join(this.overflowFolder(), 'slots')
     await this.gate([this.overflowFolder(), slots], [], 'view')
     await privateDirectory(this.overflowFolder(), true)
     await privateDirectory(slots, true)
-    for (let slot = 0; slot < overflowLimit; slot++) {
+    // Never consume the final ordinary-admission slot for a blocked private save.
+    const limit = retainOnly ? overflowLimit - 1 : overflowLimit
+    if (retainOnly && (await this.boundedEntries(slots, overflowLimit)).includes(String(limit)))
+      throw memoryFailure('capacity', 'Reserved publication recovery headroom')
+    for (let slot = 0; slot < limit; slot++) {
       const directory = join(slots, String(slot).padStart(2, '0'))
       await this.gate([directory], [], 'view')
       await safePath(directory)
@@ -749,7 +756,8 @@ export class MemoryDataEngine {
       throw memoryFailure('capacity', 'Unreconciled journal capacity requires explicit maintenance')
     // Never import/trust persisted manifests/certificates or silently reclaim proposals.
     for (const name of names) {
-      if (!/^[a-f0-9-]{36}\.json$/.test(name)) throw Error('Unknown operation/CAS entry blocks mutation')
+      if (!/^[a-f0-9-]{36}\.json$/.test(name))
+        throw memoryFailure('publication-blocked', 'Unknown operation/CAS entry blocks mutation')
       let value: OperationRecord
       try {
         value = parseOperation(await this.read(join(journal, name), operationLimit))
@@ -757,7 +765,7 @@ export class MemoryDataEngine {
         throw Error('Unreconciled or invalid durable operation blocks mutation')
       }
       if (!['reconciled_committed', 'not_committed_dirty'].includes(value.receipt.stage))
-        throw Error('Unreconciled publication blocks mutation; no replay')
+        throw memoryFailure('publication-blocked', 'Unreconciled publication blocks mutation; no replay')
     }
   }
   private async migrationExport(args: Input<'manage'>) {
@@ -1931,6 +1939,10 @@ export class MemoryDataEngine {
     if (!created && (await this.read(target, 16384)) !== raw) throw Error('Observed episode changed')
     return { recorded: true }
   }
+  private requireUnpreparedView(view: string) {
+    if ([...this.plans.values()].some((p) => p.plan.view === view))
+      throw Error('Prepared view requires operation recovery')
+  }
   private plan(id: string, hash: string) {
     const value = this.plans.get(id)
     if (!value || value.plan.digest !== hash) throw Error('Unknown or stale publication plan')
@@ -2009,7 +2021,7 @@ export class MemoryDataEngine {
   }
   private async requireNoCanonicalLock() {
     if (await this.canonicalLockPresent())
-      throw Error('Publication lock retained; explicit recovery required; proposal retained')
+      throw memoryFailure('publication-blocked', 'Publication lock retained; proposal retained')
   }
   private async exactLock(owner: LockOwner | null): Promise<boolean> {
     const lock = join(this.root, '.lock')
@@ -2701,7 +2713,14 @@ export class MemoryDataEngine {
       case 'create': {
         const args = input as Input<'create'>
         const { config, configHash } = await this.config()
-        await this.initializeNamespace()
+        let retainedAdmission = false
+        try {
+          await this.initializeNamespace()
+          if (args.retainIfBlocked) await this.requireNoCanonicalLock()
+        } catch (error) {
+          if (!args.retainIfBlocked || memoryFailureCode(error).reason !== 'publication-blocked') throw error
+          retainedAdmission = true
+        }
         const folder = join(this.folder, 'drafts')
         await this.gate([folder], [], 'view')
         await privateDirectory(folder, true)
@@ -2727,7 +2746,8 @@ export class MemoryDataEngine {
           Object.keys(refs).map((p) => join(this.root, p)),
           Object.keys(refs),
         )
-        const physical = overflow ? await this.reserveOverflow(v.id) : undefined
+        const physical =
+          overflow || retainedAdmission ? await this.reserveOverflow(v.id, retainedAdmission) : undefined
         await this.save(v, physical)
         await this.final(v, base.revision)
         return { view: v.id, base: base.revision }
@@ -2950,6 +2970,7 @@ export class MemoryDataEngine {
       }
       case 'edit': {
         const args = input as Input<'edit'>
+        this.requireUnpreparedView(args.view)
         const { v, refs, config, revision, ledger } = await this.active(args.view, true)
         const old = refs[args.path]
         if (!allowedPath(args.path, v.shared ? undefined : v.project))
@@ -3017,12 +3038,26 @@ export class MemoryDataEngine {
       }
       case 'prepare': {
         const args = input as Input<'prepare'>
+        this.requireUnpreparedView(args.view)
         const { v, config, refs } = await this.active(args.view, true)
         if (v.state !== 'ready') throw Error('Proposal is not ready')
-        await this.requireNoCanonicalLock()
-        await this.initializeNamespace()
+        let publicationBlocked = false
+        try {
+          await this.requireNoCanonicalLock()
+          await this.initializeNamespace()
+        } catch (error) {
+          if (
+            !args.retainIfBlocked ||
+            !v.shared ||
+            this.managementLedgers.has(v.id) ||
+            memoryFailureCode(error).reason !== 'publication-blocked'
+          )
+            throw error
+          publicationBlocked = true
+        }
         if (dirname(await this.manifest(v)) === this.overflowFolder()) await this.overflowJournalFence()
         if (
+          !publicationBlocked &&
           [...this.plans.values()].some(
             (p) => !['reconciled_committed', 'not_committed_dirty'].includes(p.receipt.stage),
           )
@@ -3031,7 +3066,7 @@ export class MemoryDataEngine {
         const current = await this.certify(config, v.configHash)
         if (this.managementLedgers.has(v.id) && current.revision !== v.base.revision)
           throw memoryFailure('CAS', 'Stale management revision')
-        if ((await this.git(['status', '--porcelain', '--untracked-files=no'])).trim())
+        if (!publicationBlocked && (await this.git(['status', '--porcelain', '--untracked-files=no'])).trim())
           throw Error('Uncommitted work requires explicit recovery; proposal retained')
         const changed = Object.keys(v.overlay).filter((path) => !sameContent(v.base.refs[path], refs[path]))
         const conflict = changed.filter(
@@ -3073,6 +3108,14 @@ export class MemoryDataEngine {
           Object.values(next).reduce((sum, ref) => sum + ref.size, 0) > config.totalBytes
         )
           throw memoryFailure('budget', 'Memory merged budget exceeded')
+        if (publicationBlocked) {
+          // No journal, canonical ref/index/worktree change, or publish capability.
+          // Use the existing restart-readable, non-expiring retained-proposal format.
+          await this.final(v, current.revision)
+          v.state = 'conflict'
+          await this.save(v)
+          return { savedProposal: v.id, committed: false }
+        }
         const ledger: Ledger = {
           ...(this.managementLedgers.get(v.id) ?? current.ledger),
           sources: Object.fromEntries(Object.entries(next).map(([path, ref]) => [path, ref.sources])),

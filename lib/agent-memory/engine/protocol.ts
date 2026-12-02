@@ -232,7 +232,7 @@ export interface Operations {
   discard: { input: { project: string; target: string; revision: string }; output: { discarded: string } }
   cancel: { input: { view: string }; output: { cancelled: true } }
   create: {
-    input: { project: string; shared?: boolean; ttlMs?: number }
+    input: { project: string; shared?: boolean; ttlMs?: number; retainIfBlocked?: true }
     output: { view: string; base: string }
   }
   read: { input: { view: string; selection: unknown }; output: Page | Record<string, unknown> }
@@ -256,8 +256,8 @@ export interface Operations {
   }
   ready: { input: { view: string }; output: { ready: true } }
   prepare: {
-    input: { view: string; reviewed: string[]; allowShrink?: boolean }
-    output: { plan: Plan } | { conflict: string[] }
+    input: { view: string; reviewed: string[]; allowShrink?: boolean; retainIfBlocked?: true }
+    output: { plan: Plan } | { conflict: string[] } | { savedProposal: string; committed: false }
   }
   chunk: {
     input: { plan: string; digest: string; path: string; offset: number }
@@ -357,12 +357,12 @@ export function validateInput(method: Method, input: unknown) {
     conflicts: ['project', 'target', 'path', 'offset', 'limit'],
     discard: ['project', 'target', 'revision'],
     cancel: ['view'],
-    create: ['project', 'shared', 'ttlMs'],
+    create: ['project', 'shared', 'ttlMs', 'retainIfBlocked'],
     read: ['view', 'selection'],
     headRead: ['project', 'shared', 'selection'],
     edit: ['view', 'path', 'expectedHash', 'text', 'sources', 'mode', 'oldText', 'newText', 'section'],
     ready: ['view'],
-    prepare: ['view', 'reviewed', 'allowShrink'],
+    prepare: ['view', 'reviewed', 'allowShrink', 'retainIfBlocked'],
     chunk: ['plan', 'digest', 'path', 'offset'],
     fence: ['plan', 'digest'],
     journal: ['plan', 'digest', 'receipt'],
@@ -433,6 +433,7 @@ export function validateInput(method: Method, input: unknown) {
     (typeof input.project !== 'string' ||
       !idPattern.test(input.project) ||
       (input.shared !== undefined && typeof input.shared !== 'boolean') ||
+      (input.retainIfBlocked !== undefined && (input.retainIfBlocked !== true || input.shared !== true)) ||
       (input.ttlMs !== undefined &&
         (!Number.isSafeInteger(input.ttlMs) ||
           (input.ttlMs as number) < 1000 ||
@@ -561,6 +562,8 @@ export function validateInput(method: Method, input: unknown) {
   if (
     method === 'prepare' &&
     (!Array.isArray(input.reviewed) ||
+      (input.retainIfBlocked !== undefined &&
+        (input.retainIfBlocked !== true || input.reviewed.length !== 0)) ||
       (input.allowShrink !== undefined && typeof input.allowShrink !== 'boolean'))
   )
     throw Error('Invalid reviewed cursor')

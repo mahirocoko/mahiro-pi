@@ -31,6 +31,7 @@ import { engineEnvironment } from '../lib/agent-memory/engine/io.ts'
 import { retirePreparedPublication } from '../lib/agent-memory/engine/prepared-retirement.ts'
 import { inspectPreparedPublication } from '../lib/agent-memory/engine/offline-maintenance.ts'
 import { createMemoryRetirement } from '../lib/kernel/memory-retirement.ts'
+import { memoryFailureCode, publicMemoryError } from '../lib/agent-memory/reasons.ts'
 
 // Disposable source fixture only. Production current comes from the real Root-bound runtime.
 async function fixture(
@@ -42,6 +43,7 @@ async function fixture(
     terminalDirty?: boolean
     largeOperation?: boolean
     overflow?: boolean
+    assertSameViewFence?: boolean
     retainedCommittedOwner?: boolean
     standaloneCommittedOwner?: 'ready' | 'committed' | 'head-observed'
     retainedCommittedPrepared?: boolean
@@ -205,6 +207,26 @@ async function fixture(
     await preparing.request('ready', { view: view.view }, context)
     const result = await preparing.request('prepare', { view: view.view, reviewed: [] }, context)
     assert.ok('plan' in result)
+    if (options.assertSameViewFence) {
+      const path = join(root, '.views/.engine-v2/drafts', view.view + '.json')
+      const manifest = readFileSync(path)
+      await assert.rejects(
+        preparing.request('prepare', { view: view.view, reviewed: [], retainIfBlocked: true }, context),
+      )
+      await assert.rejects(
+        preparing.request(
+          'edit',
+          { view: view.view, path: 'Core.md', mode: 'append', text: 'Cannot change a prepared proposal' },
+          context,
+        ),
+      )
+      assert.deepEqual(readFileSync(path), manifest)
+      assert.equal(
+        (await preparing.request('fence', { plan: result.plan.id, digest: result.plan.digest }, context))
+          .current,
+        result.plan.current,
+      )
+    }
     return result
   })()
   const path = join(root, '.views/.engine-v2/journal', `${prepared.plan.id}.json`)
@@ -685,12 +707,84 @@ for (const lockedPrepared of [false, true]) {
   })
 }
 
+test('explicit primary saves stay readable across controllers with an unknown publication and retained lock', async () => {
+  const f = await fixture({ assertSameViewFence: true })
+  const peer = new MemoryEngineController(f.root)
+  const reader = new MemoryEngineController(f.root)
+  try {
+    const save = async (engine: MemoryEngineController, text: string) => {
+      const { view } = await engine.request(
+        'create',
+        { project: 'fixture', shared: true, retainIfBlocked: true },
+        f.context,
+      )
+      await engine.request('edit', { view, path: 'Core.md', mode: 'append', text }, f.context)
+      await engine.request('ready', { view }, f.context)
+      await assert.rejects(engine.request('prepare', { view, reviewed: [] }, f.context))
+      const receipt = await engine.request(
+        'prepare',
+        { view, reviewed: [], retainIfBlocked: true },
+        f.context,
+      )
+      assert.deepEqual(receipt, { savedProposal: view, committed: false })
+      return view
+    }
+    const notes = ['Saved from first session.', 'Saved from second session.']
+    const ids = await Promise.all([save(f.engine, notes[0]), save(peer, notes[1])])
+    assert.notEqual(ids[0], ids[1])
+    await peer.close()
+    for (const [index, target] of ids.entries()) {
+      const input = { target, path: 'Core.md', project: 'fixture' }
+      await assert.rejects(reader.request('conflicts', input, { current: () => false }))
+      const saved = await reader.request('conflicts', input, f.context)
+      assert.ok(String(saved.text).includes(notes[index]))
+    }
+    const slots = join(f.root, '.views/.engine-v2/overflow-drafts/slots')
+    for (let i = 2; i < 31; i++) mkdirSync(join(slots, String(i).padStart(2, '0')), { mode: 0o700 })
+    await assert.rejects(
+      reader.request('create', { project: 'fixture', shared: true, retainIfBlocked: true }, f.context),
+      (error) => memoryFailureCode(error).reason === 'capacity',
+    )
+    assert.equal(existsSync(join(slots, '31')), false)
+    for (const path of [
+      'Core.md',
+      '.memory.json',
+      '.git/index',
+      '.lock/owner.json',
+      f.path.slice(f.root.length + 1),
+    ])
+      assert.deepEqual(readFileSync(join(f.root, path)), f.original.get(path), path)
+  } finally {
+    await peer.close()
+    await reader.close()
+    await f.close()
+  }
+})
+
 test('offline adoption archives ALL original bytes, quarantines typed blockers, preserves HEAD/config/history and proposals', {
   skip: !kernelAvailable,
 }, async () => {
   const f = await fixture()
   try {
     const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: f.root }).toString()
+    await assert.rejects(
+      f.engine.request('create', { project: 'fixture', shared: true }, f.context),
+      (err) => {
+        assert.equal(memoryFailureCode(err).reason, 'publication-blocked')
+        assert.match(publicMemoryError(err).message, /prior publication.*\/mh-memory status/)
+        return true
+      },
+    )
+    const stale = `.views/.engine-v2/staging/${randomUUID()}`
+    const stalePath = join(f.root, stale)
+    mkdirSync(stalePath, { recursive: true, mode: 0o700 })
+    const originalStaging = lstatSync(stalePath)
+    const unrelated = join(stalePath, 'still-pending')
+    writeFileSync(unrelated, 'Unrelated staging evidence', { mode: 0o600 })
+    await assert.rejects(f.inspect(), /refuses staging from another operation/)
+    assert.equal(readFileSync(unrelated, 'utf8'), 'Unrelated staging evidence')
+    assert.equal(existsSync(join(f.root, maintenanceMarker)), false)
+    rmSync(unrelated)
     const preview = await f.inspect()
     assert.equal('priorOutcome' in preview && preview.priorOutcome, 'unknown')
     assert.equal('counts' in preview && preview.counts?.journal, 2)
@@ -704,6 +798,10 @@ test('offline adoption archives ALL original bytes, quarantines typed blockers, 
     assert.equal(existsSync(join(f.root, f.orphan)), false)
     assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: f.root }).toString(), head)
     const work = join(f.root, '.views/.maintenance', result.target!)
+    assert.equal(lstatSync(stalePath).ino, originalStaging.ino)
+    assert.deepEqual(readdirSync(stalePath), [])
+    assert.deepEqual(readdirSync(join(work, 'snapshot', stale)), [])
+    assert.equal(existsSync(join(work, 'quarantine', stale)), false)
     for (const [path, bytes] of f.original) {
       assert.deepEqual(readFileSync(join(work, 'snapshot', path)), bytes, path)
       assert.equal(lstatSync(join(work, 'snapshot', path)).nlink, 1)
@@ -716,13 +814,23 @@ test('offline adoption archives ALL original bytes, quarantines typed blockers, 
       `${'operation' in preview ? preview.operation?.view : ''}.json`,
     )
     assert.equal(JSON.parse(readFileSync(draft, 'utf8')).state, 'conflict')
-    // Actual ordinary data-engine admission, not merely clean Git or absent .lock.
-    const created = await f.engine.request('create', { project: 'fixture', shared: true }, f.context)
-    assert.ok(created.view)
-    await f.engine.request('cancel', { view: created.view }, f.context)
     await assert.rejects(
       f.apply(preview),
       /requires existing typed owner|requires complete typed|missing|existing typed|requires one exact terminal dirty/,
+    )
+    // Verify a real new publication, not merely clean Git, absent lock or draft admission.
+    const { view } = await f.engine.request('create', { project: 'fixture', shared: true }, f.context)
+    const line = '- A new preference after explicit recovery.'
+    await f.engine.request('edit', { view, path: 'Core.md', mode: 'append', text: line }, f.context)
+    await f.engine.request('ready', { view }, f.context)
+    const prepared = await f.engine.request('prepare', { view, reviewed: [] }, f.context)
+    assert.ok('plan' in prepared)
+    const published = await new MemoryPublisher(f.engine).publish(prepared.plan, f.context)
+    assert.equal(published.stage, 'reconciled_committed')
+    assert.equal(published.lockRetained, false)
+    assert.match(
+      execFileSync('git', ['show', 'HEAD:Core.md'], { cwd: f.root, encoding: 'utf8' }),
+      /new preference/,
     )
   } finally {
     await f.close()

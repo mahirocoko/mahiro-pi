@@ -485,6 +485,17 @@ export function validateReply(method: Method, inputValue: unknown, value: unknow
         )
         return
       }
+      if (objectShape(value, ['savedProposal', 'committed']) && Object.hasOwn(value, 'savedProposal')) {
+        const saved = shape(value, ['savedProposal', 'committed'])
+        ensure(
+          method === 'prepare' &&
+            input.retainIfBlocked === true &&
+            uuid(saved.savedProposal) &&
+            saved.savedProposal === input.view &&
+            saved.committed === false,
+        )
+        return
+      }
       if (objectShape(value, ['conflict']) && Object.hasOwn(value, 'conflict')) {
         ensure(method === 'prepare' && paths(value.conflict) && (value.conflict as unknown[]).length > 0)
         return

@@ -1610,7 +1610,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
                 { view: value.view, reviewed: episodes.map((e) => e.id) },
                 jobContext,
               )
-              if ('conflict' in prepared) {
+              if (!('plan' in prepared)) {
                 attempt.finish('conflict')
                 throw Error('Native proposal conflict retained')
               }
@@ -2181,7 +2181,12 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
           await f.request('cancel', { view: draft.view }).catch(() => undefined)
           draft = undefined
         }
-        const created = await f.request('create', { project: f.project, shared: true, ttlMs: 60000 })
+        const created = await f.request('create', {
+          project: f.project,
+          shared: true,
+          ttlMs: 60000,
+          retainIfBlocked: true,
+        })
         const currentFile = (await f.request('read', {
           view: created.view,
           selection: { path: targetPath, offset: 0, limit: 1 },
@@ -2240,8 +2245,8 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         let prepared: Awaited<ReturnType<typeof f.request<'prepare'>>>
         let result: Awaited<ReturnType<MemoryPublisher['publish']>>
         try {
-          prepared = await f.request('prepare', { view: created.view, reviewed: [] })
-          if ('conflict' in prepared) return prepared
+          prepared = await f.request('prepare', { view: created.view, reviewed: [], retainIfBlocked: true })
+          if (!('plan' in prepared)) return { path: targetPath, ...prepared }
           result = await new MemoryPublisher(f.engine).publish(prepared.plan, f.context)
         } catch (error) {
           await retirePrimaryUnpublished(created.view)
@@ -2263,8 +2268,22 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         const { config } = await f.barrier()
         const mode = reflectionPolicy(config)
         publishStatus(ctx, mode, reflection.project === f.project ? reflection.steps : 0)
+        const policyOperation = await memoryPolicyStatus(f.engine, f.context, status.pendingOperations).catch(
+          (error: unknown) => {
+            throw memoryFailureStage(error, 'status-policy')
+          },
+        )
+        const lockPresent =
+          policyOperation.lockObservation === 'directory-present' ||
+          policyOperation.lockObservation === 'other-entry-present'
+        const publicationBlocker = status.pendingOperations.length
+          ? 'pending-publication'
+          : lockPresent
+            ? 'operation-lock'
+            : undefined
         return {
           ...status,
+          ...(publicationBlocker === undefined ? {} : { publicationBlocker }),
           project: f.project,
           draft: draft ? 'open' : undefined,
           worker: starting || job ? 'active' : 'idle',
@@ -2274,11 +2293,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
           automatic: config.automatic,
           reflectionTrigger: mode.trigger,
           reflectionStepCount: mode.stepCount,
-          policyOperation: await memoryPolicyStatus(f.engine, f.context, status.pendingOperations).catch(
-            (error: unknown) => {
-              throw memoryFailureStage(error, 'status-policy')
-            },
-          ),
+          policyOperation,
           configHash: f.configHash,
           engineABI: 2,
           publication: draft ? 'private-draft-not-published' : 'committed-head',
@@ -2464,7 +2479,12 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         const token = epoch
         const serial = admissionSerial
         try {
-          const created = await f.request('create', { project: f.project, shared: true, ttlMs: 600000 })
+          const created = await f.request('create', {
+            project: f.project,
+            shared: true,
+            ttlMs: 600000,
+            retainIfBlocked: true,
+          })
           assertCurrent(f.context)
           if (token !== epoch || serial !== admissionSerial)
             throw memoryFailure('draft', 'Primary draft admission changed; proposal preserved')
@@ -2637,10 +2657,11 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
           prepared = await f.request('prepare', {
             view: selected.view,
             reviewed: [],
+            retainIfBlocked: true,
             ...(args.allowShrink === true ? { allowShrink: true } : {}),
           })
           draft = undefined
-          if ('conflict' in prepared) return { path: normalizedPath, ...result, ...prepared }
+          if (!('plan' in prepared)) return { path: normalizedPath, ...result, ...prepared }
           published = await new MemoryPublisher(f.engine).publish(prepared.plan, f.context)
         } catch (error) {
           draft = undefined
@@ -2681,10 +2702,11 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
       prepared = await f.request('prepare', {
         view: selected.view,
         reviewed: [],
+        retainIfBlocked: true,
         ...(args.allowShrink === true ? { allowShrink: true } : {}),
       })
       draft = undefined
-      if ('conflict' in prepared) return prepared
+      if (!('plan' in prepared)) return prepared
       result = await new MemoryPublisher(f.engine).publish(prepared.plan, f.context)
     } catch (error) {
       draft = undefined

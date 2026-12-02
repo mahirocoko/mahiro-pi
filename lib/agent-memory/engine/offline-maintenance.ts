@@ -716,7 +716,7 @@ async function reviewEvidence(
   if (
     unrelatedStaging.some(
       (e) =>
-        (!retainedCommittedOwner && !ownerlessUnknown) ||
+        (!retainedCommittedOwner && outcome !== 'unknown') ||
         e.kind !== 'directory' ||
         dirname(e.path) !== '.views/.engine-v2/staging' ||
         !uuidPattern.test(relative('.views/.engine-v2/staging', e.path)) ||

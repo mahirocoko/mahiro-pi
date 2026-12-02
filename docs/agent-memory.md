@@ -640,8 +640,12 @@ installation or another user's machine:
 ```
 
 1. Review `lastError`, `latestAttempt`, worker state and pending operations in
-   status together with doctor findings. Do not treat `Ready`, `idle` or a healthy
-   doctor result alone as proof that the failed publication recovered.
+   status together with doctor findings. A reported `publicationBlocker`
+   (`pending-publication` or `operation-lock`) separates an observed write barrier
+   from prerequisite readiness and readable committed HEAD. The write error
+   `publication-blocked` identifies this recovery path rather than a stale hash
+   or an invalid patch. An absent blocker, `Ready`, `idle`, or a healthy doctor
+   result does not prove that a later write will succeed.
 2. For a retained prepared operation, inspect the prepared-retirement result.
    The record is preserved because its outcome needs review; its presence alone
    does not prove committed knowledge was lost. Use only the recovery
@@ -923,7 +927,7 @@ ABI1 refuses this action and does not start ABI2. A fresh
 primary owner can inspect/reconcile only that persisted operation: exact HEAD
 ancestry/tree/ledger and index/worktree matter, not command exit or a stored stage.
 Recovered plans never gain publish, chunk or resume capability. Unknown outcomes
-retain evidence and block new mutation; no commit replay, lock stealing or
+retain evidence and block new canonical publication; no commit replay, lock stealing or
 uncertain eviction is provided. A same-process executor drain reference, not a
 PID or parent death, is required to establish quiescence. Observing the expected
 commit alone does not authorize removal of its exact lock. Revocation/crash during
@@ -932,7 +936,13 @@ subsequent reconciliation refuses that collision rather than stealing it, even
 when the expected commit is observable. There is no automatic CAS repair or
 universal crash-recovery claim. Authorized committed reads and projection remain
 HEAD-only while uncertain worktree/index, operation locks or orphan CAS entries
-block mutation admission. A fresh primary read does not create a draft or obtain
+block canonical publication. An explicit primary edit/commit or `remember` can instead return
+`{ savedProposal, committed: false }`: the new text is durable in a retained private proposal, **not**
+in committed memory or the next prompt. Another authorized primary in the same project can read it with
+`agent_memory_manage({ action: 'conflicts', target: savedProposal, path })`, even after restart. This
+uses the existing retained conflict format and capacity bounds. There is no automatic replay: after the
+block clears, compare the proposal with the then-current file before integrating. To append an explicit
+note to its intended file, use `/mh-memory remember --path <memory.md> <note>`. A fresh primary read does not create a draft or obtain
 a publication capability; an existing private draft retains its explicit snapshot
 semantics and never reads partially published worktree bytes.
 
@@ -1110,7 +1120,10 @@ paths refuse recovery. Ordinary publication, policy and same-process reconciliat
 retain their existing rules. Recovery never replays the commit or claims executor
 drain. Its durable disposition records either **“manually adopted; prior outcome
 unknown”** or **“manually recovered; not committed dirty”** without fabricating a
-committed outcome.
+committed outcome. For an exact `unknown` operation, unrelated direct empty
+UUID staging directories do not block recovery: they remain unchanged in place
+and in the full archive. Unrelated nonempty, nested or untyped staging still
+refuses recovery.
 
 Use the explicit [offline operator CLI](bootstrap.md#offline-memory-operator), not
 an ordinary persistent Main/model session. Root requires a genuine bound native
