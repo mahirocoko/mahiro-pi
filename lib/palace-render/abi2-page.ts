@@ -415,7 +415,7 @@ function learnedSkillsView(skills: readonly SkillView[]): string {
 <h2>${escape(skill.slug)}</h2>
 <div class="file-meta">
 <p>${escape(skill.description)}</p>
-<div class="meta-row"><span class="meta-pill">Active at export</span><span class="meta-pill">Roles: <strong>${escape(skill.roles.join(', '))}</strong></span><span class="meta-pill">Revision: <code>${escape(skill.ref)}</code></span></div>
+<div class="meta-row"><span class="meta-pill">Active at export</span><span class="meta-pill">Roles: <strong>${escape(skill.roles.join(', '))}</strong></span>${skill.loadCount && skill.loadCount > 0 ? `<span class="meta-pill">Loads: <strong>${skill.loadCount}</strong></span>` : ''}<span class="meta-pill">Revision: <code>${escape(skill.ref)}</code></span></div>
 </div>
 <div class="file-body">${markdown(frontmatter(skill.markdown).text)}</div>
 </article>`,

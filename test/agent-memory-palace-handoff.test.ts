@@ -118,7 +118,23 @@ test('Palace renders authorized learned skills as a separate, escaped Markdown v
   assert.match(html, /<strong>what changed<\/strong>/)
   assert.match(html, /&lt;img src=/)
   assert.doesNotMatch(html, /<img src=|do-not-render-frontmatter/)
+  assert.doesNotMatch(html, /Loads:/)
   assert.match(html, /Core Memory \(1\)/)
+
+  const htmlWithLoads = renderAbi2PalacePage({
+    ...existing,
+    learnedSkills: [
+      {
+        slug: 'project-procedure',
+        ref,
+        roles: ['main', 'implementer', 'verifier'],
+        description: 'Check the project fixture.',
+        loadCount: 7,
+        markdown: '---\nname: mh-learned-project-procedure\n---\nCheck fixture.',
+      },
+    ],
+  })
+  assert.match(htmlWithLoads, /Loads:\s*<strong>7<\/strong>/)
 })
 
 test('bounded committed previews survive immutable handoff and render escaped with truthful truncation', () => {

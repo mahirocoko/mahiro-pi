@@ -2,45 +2,146 @@ import { randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
 import {
   changeSkill,
+  configureProfileDefaults,
+  configureProjectMode,
   configureScope,
   describeSkills,
+  isLearningMode,
   learningRoot,
-  readScope,
+  readProfileDefaults,
+  readScopeEntry,
+  readSkillTelemetry,
 } from './lib/agent-skill-learning/store.ts'
 
-const [action, profile, project, slug, exact, ...extra] = process.argv.slice(2)
-if (
-  extra.length ||
-  !['enable', 'disable', 'status', 'rollback'].includes(action) ||
-  !profile ||
-  resolve(profile) !== profile ||
-  !project ||
-  resolve(project) !== project ||
-  (action === 'rollback' ? !slug || !exact : slug !== undefined || exact !== undefined)
-) {
+const args = process.argv.slice(2)
+const [action, profile, second, ...rest] = args
+
+function printUsage() {
   console.error(
-    'Usage: node skill-learning.mjs enable|disable|status /canonical/profile /canonical/project\n       node skill-learning.mjs rollback /canonical/profile /canonical/project slug exact-current-revision',
+    [
+      'Usage: node skill-learning.mjs profile /canonical/profile status',
+      '       node skill-learning.mjs profile /canonical/profile enable [--mode off|ask|verify-auto]',
+      '       node skill-learning.mjs profile /canonical/profile disable',
+      '       node skill-learning.mjs profile /canonical/profile mode <off|ask|verify-auto>',
+      '       node skill-learning.mjs enable /canonical/profile /canonical/project [--mode off|ask|verify-auto]',
+      '       node skill-learning.mjs disable /canonical/profile /canonical/project',
+      '       node skill-learning.mjs status /canonical/profile /canonical/project',
+      '       node skill-learning.mjs mode /canonical/profile /canonical/project <off|ask|verify-auto>',
+      '       node skill-learning.mjs deprecate /canonical/profile /canonical/project <slug> <exact-current-revision> <reason>',
+      '       node skill-learning.mjs rollback /canonical/profile /canonical/project <slug> <exact-current-revision>',
+    ].join('\n'),
   )
-  process.exitCode = 2
-} else {
+  process.exit(2)
+}
+
+if (!action || !profile || resolve(profile) !== profile) printUsage()
+
+if (action === 'profile') {
+  const subaction = second
+  if (!subaction || !['status', 'enable', 'disable', 'mode'].includes(subaction)) printUsage()
+  let enableMode
+  let nextMode
+  if (subaction === 'enable') {
+    if (rest.length === 2 && rest[0] === '--mode' && isLearningMode(rest[1])) enableMode = rest[1]
+    else if (rest.length !== 0) printUsage()
+  } else if (subaction === 'status' || subaction === 'disable') {
+    if (rest.length !== 0) printUsage()
+  } else if (subaction === 'mode') {
+    if (rest.length !== 1 || !isLearningMode(rest[0])) printUsage()
+    nextMode = rest[0]
+  }
   try {
     const root = learningRoot(profile)
-    const inScope = () => readScope(root, project) === project
-    if (action === 'enable' || action === 'disable') configureScope(profile, project, action === 'enable')
-    const enabled = inScope()
-    if (action === 'rollback') {
-      if (!enabled) throw Error('Pilot not enabled for this project')
+    if (subaction === 'status') {
+      console.log(JSON.stringify(readProfileDefaults(root)))
+    } else if (subaction === 'enable') {
+      console.log(JSON.stringify(configureProfileDefaults(profile, { enabled: true, mode: enableMode })))
+    } else if (subaction === 'disable') {
+      console.log(JSON.stringify(configureProfileDefaults(profile, { enabled: false })))
+    } else {
+      const current = readProfileDefaults(root)
+      console.log(
+        JSON.stringify(configureProfileDefaults(profile, { enabled: current.enabled, mode: nextMode })),
+      )
+    }
+  } catch (error) {
+    console.error(
+      error instanceof Error && !('code' in error) ? error.message : 'Skill pilot operation failed',
+    )
+    process.exitCode = 1
+  }
+} else {
+  const project = second
+  if (
+    !project ||
+    resolve(project) !== project ||
+    !['enable', 'disable', 'status', 'mode', 'deprecate', 'rollback'].includes(action)
+  )
+    printUsage()
+
+  let enableMode
+  let nextMode
+  let slug
+  let exact
+  let reason
+
+  if (action === 'enable') {
+    if (rest.length === 2 && rest[0] === '--mode' && isLearningMode(rest[1])) enableMode = rest[1]
+    else if (rest.length !== 0) printUsage()
+  } else if (action === 'disable' || action === 'status') {
+    if (rest.length !== 0) printUsage()
+  } else if (action === 'mode') {
+    if (rest.length !== 1 || !isLearningMode(rest[0])) printUsage()
+    nextMode = rest[0]
+  } else if (action === 'deprecate') {
+    if (rest.length !== 3 || !rest[0] || !rest[1] || !rest[2]) printUsage()
+    ;[slug, exact, reason] = rest
+  } else if (action === 'rollback') {
+    if (rest.length !== 2 || !rest[0] || !rest[1]) printUsage()
+    ;[slug, exact] = rest
+  }
+
+  try {
+    const root = learningRoot(profile)
+    const inScope = () => readScopeEntry(root, project)
+    if (action === 'enable' || action === 'disable') {
+      configureScope(profile, project, action === 'enable', enableMode)
+    }
+    const entry = inScope()
+    if (action === 'mode') {
+      if (!entry) throw Error('Pilot not enabled for this project')
+      const updated = configureProjectMode(root, entry.project, nextMode)
+      console.log(JSON.stringify({ enabled: true, mode: updated }))
+    } else if (action === 'deprecate') {
+      if (!entry) throw Error('Pilot not enabled for this project')
+      const deprecated = changeSkill(
+        entry.catalogRoot,
+        {
+          slug,
+          expected: exact,
+          deprecateReason: reason,
+          evidence: randomBytes(32).toString('hex'),
+        },
+        () => Boolean(inScope()),
+      )
+      console.log(JSON.stringify({ status: 'deprecated', ...deprecated }))
+    } else if (action === 'rollback') {
+      if (!entry) throw Error('Pilot not enabled for this project')
       const restored = changeSkill(
-        root,
+        entry.catalogRoot,
         { slug, expected: exact, evidence: randomBytes(32).toString('hex') },
-        inScope,
+        () => Boolean(inScope()),
       )
       console.log(JSON.stringify({ status: 'rolled-back', ...restored }))
     } else {
       console.log(
         JSON.stringify({
-          enabled,
-          active: enabled ? describeSkills(root).map(({ path: _path, ...skill }) => skill) : [],
+          enabled: Boolean(entry),
+          source: entry?.source ?? null,
+          mode: entry?.mode ?? null,
+          profileDefaults: readProfileDefaults(root),
+          active: entry ? describeSkills(entry.catalogRoot).map(({ path: _path, ...skill }) => skill) : [],
+          telemetry: entry ? readSkillTelemetry(entry.catalogRoot) : {},
         }),
       )
     }

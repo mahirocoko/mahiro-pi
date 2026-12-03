@@ -49,7 +49,7 @@ const DEFAULT_SURFACE_META: Record<string, { menuLabel: string; description: str
   },
   'mh-skills': {
     menuLabel: 'Learned Skills  status',
-    description: 'Project-scoped active learned procedure and review state · /mh-skills',
+    description: 'Project-scoped learned skills, signals and review state · /mh-skills',
   },
   appearance: {
     menuLabel: 'Appearance  live',
