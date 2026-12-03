@@ -52,8 +52,9 @@ run `mh_skill_learning` with `action: status`, or use `/mh-skills`:
   profile-wide defaults (`enabled` + default mode) directly from an authorized
   primary session.
 - In interactive Pi RPC threads with `hasUI`, `mahiro-skills` publishes a compact
-  plain-text status pill (`Skill · <slug>`, `Skills · <N> active`, `+ <N> hint(s)`,
-  or `Skill · reviewing`).
+  plain-text status pill (`Skill · <slug>`, `Skills · <N> active`,
+  `Skills · <N> hint(s)`, trailing `· <N> hint(s)` suffixes, or
+  `Skill · reviewing`).
 
 Before relying on unattended learning, check the existing PSS policy for the
 project:
@@ -101,8 +102,9 @@ exact-role native `verifier` review** before `publish` can activate it:
 5. **Deprecation (`review_deprecate`) and rollback (`review_rollback`)**: Unused
    or outdated skills can be retired from active prompt discovery via
    verifier-gated `review_deprecate` while keeping immutable revision files on
-   disk, and can be restored or rolled back to their preceding revision via
-   verifier-gated `review_rollback` or the CLI.
+   disk; active skills can be rolled back to their preceding revision via
+   verifier-gated `review_rollback`, while restoring a deprecated skill or
+   performing offline rollback uses the operator CLI (`skill-learning.mjs rollback`).
 
 ## Signal detection and usage telemetry
 
