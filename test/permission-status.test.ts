@@ -69,6 +69,18 @@ test('formatPermissionPolicyStatus formats all PSS default postures', () => {
     '🔒 Policy deny',
   )
   assert.equal(
+    formatPermissionPolicyStatus({ universal: 'allow', externalDirectory: 'allow', bash: 'allow' }, 'rpc'),
+    'Auto-allow',
+  )
+  assert.equal(
+    formatPermissionPolicyStatus({ universal: 'allow', externalDirectory: 'ask', bash: 'allow' }, 'rpc'),
+    'Auto-allow (cwd)',
+  )
+  assert.equal(
+    formatPermissionPolicyStatus({ universal: 'deny', externalDirectory: 'deny', bash: 'deny' }, 'rpc'),
+    'Policy deny',
+  )
+  assert.equal(
     formatPermissionPolicyStatus({ universal: 'ask', externalDirectory: 'ask', bash: 'ask' }),
     undefined,
   )
@@ -91,22 +103,22 @@ test('registerPermissionStatus publishes in rpc and tui, updates across turns, a
 
   const rpc = mockCtx('rpc', true, 'rpc-1')
   await emit('session_start', {}, rpc.ctx)
-  assert.deepEqual(rpc.calls, [[PERMISSION_STATUS_KEY, '⚡ Auto-allow (cwd)']])
+  assert.deepEqual(rpc.calls, [[PERMISSION_STATUS_KEY, 'Auto-allow (cwd)']])
 
   state = { '*': 'allow', external_directory: 'allow', bash: 'allow' }
   await emit('before_agent_start', {}, rpc.ctx)
-  assert.equal(rpc.calls.at(-1)?.[1], '⚡ Auto-allow')
+  assert.equal(rpc.calls.at(-1)?.[1], 'Auto-allow')
 
   await emit('before_agent_start', {}, rpc.ctx)
   assert.equal(rpc.calls.length, 2, 'unchanged policy avoids redundant setStatus calls')
 
   state = { '*': 'deny', external_directory: 'ask', bash: 'deny' }
   await emit('resources_discover', {}, rpc.ctx)
-  assert.equal(rpc.calls.at(-1)?.[1], '🔒 Policy deny')
+  assert.equal(rpc.calls.at(-1)?.[1], 'Policy deny')
 
   state = { '*': 'ask', external_directory: 'ask', bash: 'ask' }
   await busEmit('permissions:ready', { sessionId: 'other-session' })
-  assert.equal(rpc.calls.at(-1)?.[1], '🔒 Policy deny', 'unrelated permissions:ready is ignored')
+  assert.equal(rpc.calls.at(-1)?.[1], 'Policy deny', 'unrelated permissions:ready is ignored')
 
   await busEmit('permissions:ready', { sessionId: 'rpc-1' })
   assert.deepEqual(rpc.calls.at(-1), [PERMISSION_STATUS_KEY, undefined])
@@ -160,5 +172,5 @@ test('registerPermissionStatus stays silent in headless/no-UI modes, missing PSS
   resolveSlow(undefined)
   await flush()
   assert.deepEqual(slow.calls, [[PERMISSION_STATUS_KEY, undefined]])
-  assert.deepEqual(fast.calls, [[PERMISSION_STATUS_KEY, '⚡ Auto-allow']])
+  assert.deepEqual(fast.calls, [[PERMISSION_STATUS_KEY, 'Auto-allow']])
 })

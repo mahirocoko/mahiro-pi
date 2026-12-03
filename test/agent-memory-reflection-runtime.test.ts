@@ -1394,9 +1394,9 @@ test('rpc mode publishes mahiro-memory statusline, failure notices, and ABI2 Pal
   }
   try {
     await f.emit('session_start')
-    assert.equal(statuses.get('mahiro-memory'), '😴 0/25')
+    assert.equal(statuses.get('mahiro-memory'), 'Mem 0/25')
     await f.turn('rpc-step', 3)
-    assert.equal(statuses.get('mahiro-memory'), '😴 3/25')
+    assert.equal(statuses.get('mahiro-memory'), 'Mem 3/25')
 
     const viewer = await f.runtime.openPalaceViewer(f.ctx)
     assert.equal(existsSync(viewer.filePath), true)
@@ -1416,7 +1416,7 @@ test('rpc mode publishes mahiro-memory statusline, failure notices, and ABI2 Pal
     await f.runtime.startWriter(f.ctx, 'manual recovery')
     assert.equal(statuses.get('mahiro-memory'), 'Mem · reflecting')
     await f.finish('completed')
-    assert.equal(statuses.get('mahiro-memory'), '😴 0/25')
+    assert.equal(statuses.get('mahiro-memory'), 'Mem 0/25')
 
     const seenStatuses = statuses.size
     const seenNotices = notifications.length
@@ -2662,6 +2662,12 @@ test('reflection statusline publishes step counter, policy modes, and retirement
   assert.equal(formatReflectionStatus({ trigger: 'step-count', stepCount: 25 }, 4), '😴 4/25')
   assert.equal(formatReflectionStatus({ trigger: 'compaction-event', stepCount: 25 }, 4), '🗜️ compact')
   assert.equal(formatReflectionStatus({ trigger: 'off', stepCount: 25 }, 4), '💤 off')
+  assert.equal(formatReflectionStatus({ trigger: 'step-count', stepCount: 25 }, 4, 'rpc'), 'Mem 4/25')
+  assert.equal(
+    formatReflectionStatus({ trigger: 'compaction-event', stepCount: 25 }, 4, 'rpc'),
+    'Mem compact',
+  )
+  assert.equal(formatReflectionStatus({ trigger: 'off', stepCount: 25 }, 4, 'rpc'), 'Mem off')
   assert.equal(resolveProjectSlug('/tmp/My New Project!', []), 'my-new-project')
   assert.equal(resolveProjectSlug('/tmp/b/app', [{ cwd: '/tmp/a/app', id: 'app' }]), 'app-2')
 
@@ -2881,9 +2887,9 @@ test('rpc mode publishes mahiro-memory statusline, failure notices, and ABI2 Pal
   }
   try {
     await f.emit('session_start')
-    assert.equal(statuses.get('mahiro-memory'), '😴 0/25')
+    assert.equal(statuses.get('mahiro-memory'), 'Mem 0/25')
     await f.turn('rpc-step', 3)
-    assert.equal(statuses.get('mahiro-memory'), '😴 3/25')
+    assert.equal(statuses.get('mahiro-memory'), 'Mem 3/25')
 
     const viewer = await f.runtime.openPalaceViewer(f.ctx)
     assert.equal(existsSync(viewer.filePath), true)
@@ -2903,7 +2909,7 @@ test('rpc mode publishes mahiro-memory statusline, failure notices, and ABI2 Pal
     await f.runtime.startWriter(f.ctx, 'manual recovery')
     assert.equal(statuses.get('mahiro-memory'), 'Mem · reflecting')
     await f.finish('completed')
-    assert.equal(statuses.get('mahiro-memory'), '😴 0/25')
+    assert.equal(statuses.get('mahiro-memory'), 'Mem 0/25')
 
     const seenStatuses = statuses.size
     const seenNotices = notifications.length
@@ -2990,7 +2996,7 @@ test('ABI2 capacity trigger automatically drains largest mapped cross-project ba
     await f.turn('admitted-after-cross-drain', 3)
     const filesAfterTurn = readdirSync(join(f.root, '.episodes')).filter((name) => name.endsWith('.json'))
     assert.equal(filesAfterTurn.length, 225)
-    assert.equal(statuses.get('mahiro-memory'), '😴 7/25')
+    assert.equal(statuses.get('mahiro-memory'), 'Mem 7/25')
   } finally {
     await f.close()
   }

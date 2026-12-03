@@ -3754,7 +3754,7 @@ test('mh-memory summary formats readable text while preserving JSON status and u
     assert.deepEqual(
       statusHistory.filter((entry) => entry.key === 'mahiro-palace'),
       [
-        { key: 'mahiro-palace', value: '⏳ Generating Memory viewer...' },
+        { key: 'mahiro-palace', value: 'Generating Memory viewer...' },
         { key: 'mahiro-palace', value: undefined },
       ],
     )

@@ -14,11 +14,16 @@ export type PermissionStatusStates = {
  * for T3 Code (`rpc`) and Pi TUI. Returns `undefined` under the ordinary `ask`
  * default so the footer stays uncluttered.
  */
-export function formatPermissionPolicyStatus(states: PermissionStatusStates): string | undefined {
+export function formatPermissionPolicyStatus(
+  states: PermissionStatusStates,
+  uiMode?: ExtensionContext['mode'],
+): string | undefined {
+  const plain = uiMode === 'rpc'
   if (states.universal === 'allow' && states.externalDirectory === 'allow' && states.bash === 'allow')
-    return '⚡ Auto-allow'
-  if (states.universal === 'allow' && states.bash === 'allow') return '⚡ Auto-allow (cwd)'
-  if (states.universal === 'deny') return '🔒 Policy deny'
+    return plain ? 'Auto-allow' : '⚡ Auto-allow'
+  if (states.universal === 'allow' && states.bash === 'allow')
+    return plain ? 'Auto-allow (cwd)' : '⚡ Auto-allow (cwd)'
+  if (states.universal === 'deny') return plain ? 'Policy deny' : '🔒 Policy deny'
   return undefined
 }
 
@@ -81,11 +86,14 @@ export function createPermissionStatus(
       const service = await resolveService(sessionId)
       if (!isInteractiveStatusContext(ctx) || ctx !== activeCtx || expectedGeneration !== generation) return
       if (service) {
-        next = formatPermissionPolicyStatus({
-          universal: service.getToolPermission('*'),
-          externalDirectory: service.getToolPermission('external_directory'),
-          bash: service.getToolPermission('bash'),
-        })
+        next = formatPermissionPolicyStatus(
+          {
+            universal: service.getToolPermission('*'),
+            externalDirectory: service.getToolPermission('external_directory'),
+            bash: service.getToolPermission('bash'),
+          },
+          ctx.mode,
+        )
       }
     } catch {
       next = undefined

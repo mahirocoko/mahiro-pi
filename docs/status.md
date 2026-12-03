@@ -73,7 +73,9 @@ Their colors, scripts and runtime integration are not imported.
   display publisher; the separate streaming line below owns visible activity.
 - ABI2 reflection status (`mahiro-memory`) shows the active trigger and step
   counter (`😴 <steps>/<stepCount>` for `step-count`, `🗜️ compact` for
-  `compaction-event`, or `💤 off` when automatic reflection is disabled). Absent
+  `compaction-event`, or `💤 off` when automatic reflection is disabled in Pi
+  TUI; interactive `hasUI` RPC sessions such as T3 Code use plain-text labels
+  without emoji: `Mem <steps>/<stepCount>`, `Mem compact`, or `Mem off`). Absent
   or unattested stores omit the cell without provisioning storage.
 - RTK's effective off/on mode is an extension status cell, not proof that an
   individual command was filtered; missing authority shows unavailable rather
@@ -84,10 +86,12 @@ Their colors, scripts and runtime integration are not imported.
   `getToolPermission` (`*`, `external_directory`, `bash`) on startup,
   `permissions:ready` and before turns, rendering in both the TUI footer
   right-aligned group and interactive `hasUI` RPC sessions such as T3 Code. It
-  shows `⚡ Auto-allow`, `⚡ Auto-allow (cwd)` or `🔒 Policy deny` and omits the
-  cell under the ordinary `ask` default. It reads no config files directly,
-  grants no authority, stays silent in headless/subagent runs, and coexists
-  with PSS 46.1.1's runtime-only `permission-system: auto-approve` indicator.
+  shows `⚡ Auto-allow`, `⚡ Auto-allow (cwd)` or `🔒 Policy deny` in Pi TUI
+  (or plain-text `Auto-allow`, `Auto-allow (cwd)`, and `Policy deny` without
+  emoji in interactive `hasUI` RPC sessions) and omits the cell under the
+  ordinary `ask` default. It reads no config files directly, grants no
+  authority, stays silent in headless/subagent runs, and coexists with PSS
+  46.1.1's runtime-only `permission-system: auto-approve` indicator.
 
 Model identity and safety warnings take priority over optional detail. Public
 visible width/truncation preserves Thai and emoji graphemes.

@@ -24,12 +24,14 @@ const statusOwners: WeakMap<object, object> = ((
 export function formatReflectionStatus(
   mode: { trigger: ReflectionTrigger; stepCount: number },
   steps?: number,
+  uiMode?: ExtensionContext['mode'],
 ) {
-  if (mode.trigger === 'off') return '💤 off'
-  if (mode.trigger === 'compaction-event') return '🗜️ compact'
+  const plain = uiMode === 'rpc'
+  if (mode.trigger === 'off') return plain ? 'Mem off' : '💤 off'
+  if (mode.trigger === 'compaction-event') return plain ? 'Mem compact' : '🗜️ compact'
   if (typeof steps === 'number' && Number.isSafeInteger(steps) && steps >= 0)
-    return `😴 ${steps}/${mode.stepCount}`
-  return `😴 ${mode.stepCount}`
+    return plain ? `Mem ${steps}/${mode.stepCount}` : `😴 ${steps}/${mode.stepCount}`
+  return plain ? `Mem ${mode.stepCount}` : `😴 ${mode.stepCount}`
 }
 
 export function resolveProjectSlug(
@@ -113,7 +115,7 @@ export function createStatusPublisher(deps: {
     mode: { trigger: ReflectionTrigger; stepCount: number },
     steps?: number,
   ) => {
-    publishStatusText(ctx, formatReflectionStatus(mode, steps))
+    publishStatusText(ctx, formatReflectionStatus(mode, steps, ctx.mode))
   }
 
   const notifyFailure = (ctx: ExtensionContext, kind: MemoryFailureKind) => {

@@ -175,7 +175,7 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
             ctx.ui.setWidget?.('mahiro-palace', [`${frame} ${text}`])
           }
           if (isTui) renderIndicator()
-          ctx.ui.setStatus?.('mahiro-palace', `⏳ ${label}`)
+          ctx.ui.setStatus?.('mahiro-palace', isTui ? `⏳ ${label}` : label)
           const timer = isTui ? setInterval(renderIndicator, ACTIVITY_FRAME_MS) : undefined
           timer?.unref?.()
           try {
