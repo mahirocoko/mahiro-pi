@@ -10,6 +10,9 @@ import activate from '../extensions/mahiro-goal.ts'
 const base = path.resolve('.agent-state/runtime/goal-port/repair')
 fs.mkdirSync(base, { recursive: true, mode: 0o700 })
 const fixtures: ReturnType<typeof createStateFixture>[] = []
+test.afterEach(() => {
+  for (const owned of fixtures.splice(0)) owned.cleanup()
+})
 test.after(() => cleanupStateFixtures(path.resolve('.'), fixtures))
 
 test('Goal registration is inert; exactly four closed model tools and two native commands', () => {

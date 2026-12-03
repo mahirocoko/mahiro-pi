@@ -81,10 +81,7 @@ assert.equal(
   manifest.scripts['check:fast'],
   'pnpm check:state && pnpm check:types && pnpm check:format && node check-package.mjs && pnpm check:docs',
 )
-assert.equal(
-  manifest.scripts['check:source'],
-  'node --import ./test/public-dependency-loader.mjs --test --test-concurrency=1 test/*.test.ts && pnpm check:state',
-)
+assert.equal(manifest.scripts['check:source'], 'node check-source.mjs && pnpm check:state')
 assert.equal(
   manifest.scripts['check:release'],
   'pnpm check:release:preflight && pnpm check:fast && pnpm check:source && pnpm check:public-sdk && pnpm check:state',
@@ -168,6 +165,7 @@ const files = new Set([
   'check-package.mjs',
   'check-types.mjs',
   'check-docs.mjs',
+  'check-source.mjs',
   'check-public-sdk.mjs',
   'check-state.mjs',
   'test-state.mjs',

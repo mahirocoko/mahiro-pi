@@ -46,7 +46,7 @@
     "check:continuity-format": "biome format lib/continuity extensions/mahiro-continuity.ts test/continuity*.ts",
     "check": "pnpm check:fast",
     "check:fast": "pnpm check:state && pnpm check:types && pnpm check:format && node check-package.mjs && pnpm check:docs",
-    "check:source": "node --import ./test/public-dependency-loader.mjs --test --test-concurrency=1 test/*.test.ts && pnpm check:state",
+    "check:source": "node check-source.mjs && pnpm check:state",
     "check:release:preflight": "node check-release-preflight.mjs",
     "check:release": "pnpm check:release:preflight && pnpm check:fast && pnpm check:source && pnpm check:public-sdk && pnpm check:state",
     "check:state": "node check-state.mjs",

@@ -40,6 +40,7 @@ const {
 } = candidate.bootstrap
 import { setupTarget } from '../lib/setup.ts'
 import { featureCapability } from '../lib/feature-data.ts'
+import { cleanupStateFixtures, createStateFixture } from '../test-state.mjs'
 
 const activeProduct = resolve(import.meta.dirname, '..')
 const product = candidate.primary
@@ -1629,23 +1630,35 @@ test('large continuity preservation rejects stale/tampered review and execution-
     })
 })
 
+const policyFixtures: ReturnType<typeof createStateFixture>[] = []
+test.after(() => cleanupStateFixtures(activeProduct, policyFixtures))
+let sharedPolicyRoot: ReturnType<typeof createStateFixture> | undefined
 const policyFixture = (run: (r: BootstrapRequest, target: string) => void) => {
   const root = join(
     activeProduct,
     '.agent-state/runtime/rtk-rewrite-models-retirement/no-blanket-deny-contract',
   )
   mkdirSync(root, { recursive: true, mode: 0o700 })
-  const agentDir = join(mkdtempSync(join(root, 'policy-')), 'profile')
-  run(
-    {
-      version: 1,
-      agentDir,
-      sources: { pi: activeProduct },
-      dependencyModules: candidate.modules,
-      components: { packages: true, roles: true, featureData: true },
-    },
-    setupTarget(agentDir),
-  )
+  if (!sharedPolicyRoot) {
+    sharedPolicyRoot = createStateFixture(activeProduct, root, 'policy-')
+    policyFixtures.push(sharedPolicyRoot)
+  }
+  const caseDir = mkdtempSync(join(sharedPolicyRoot.root, 'case-'))
+  const agentDir = join(caseDir, 'profile')
+  try {
+    run(
+      {
+        version: 1,
+        agentDir,
+        sources: { pi: activeProduct },
+        dependencyModules: candidate.modules,
+        components: { packages: true, roles: true, featureData: true },
+      },
+      setupTarget(agentDir),
+    )
+  } finally {
+    rmSync(caseDir, { recursive: true, force: true })
+  }
 }
 const policyTree = (root: string): unknown =>
   existsSync(root)

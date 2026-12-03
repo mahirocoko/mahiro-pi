@@ -2,13 +2,21 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import test from 'node:test'
+import test, { after, afterEach } from 'node:test'
 import { GitInspection } from '../lib/evidence/git.ts'
+import { cleanupStateFixtures, createStateFixture } from '../test-state.mjs'
 
 const base = path.resolve('.agent-state/runtime/evidence-port/git')
 fs.mkdirSync(base, { recursive: true, mode: 0o700 })
+const fixtures: ReturnType<typeof createStateFixture>[] = []
+afterEach(() => {
+  for (const owned of fixtures.splice(0)) owned.cleanup()
+})
+after(() => cleanupStateFixtures(path.resolve('.'), fixtures))
 function repo() {
-  const root = fs.mkdtempSync(path.join(base, 'repo-'))
+  const owned = createStateFixture(path.resolve('.'), base, 'repo-')
+  fixtures.push(owned)
+  const root = owned.root
   const git = (...args: string[]) =>
     execFileSync('/usr/bin/git', args, {
       cwd: root,

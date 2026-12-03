@@ -8,6 +8,9 @@ import { cleanupStateFixtures, createStateFixture } from '../test-state.mjs'
 const base = path.resolve('.agent-state/runtime/goal-port/repair')
 fs.mkdirSync(base, { recursive: true, mode: 0o700 })
 const fixtures: ReturnType<typeof createStateFixture>[] = []
+test.afterEach(() => {
+  for (const owned of fixtures.splice(0)) owned.cleanup()
+})
 test.after(() => cleanupStateFixtures(path.resolve('.'), fixtures))
 for (const attack of [
   'symlink',

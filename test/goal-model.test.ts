@@ -13,9 +13,13 @@ import {
   CREATE_PARAMETERS,
 } from '../lib/goal/model.ts'
 
+import { cleanupStateFixtures, createStateFixture } from '../test-state.mjs'
+
 const base = resolve('.agent-state/runtime/goal-port')
 mkdirSync(base, { recursive: true, mode: 0o700 })
-const fixture = mkdtempSync(join(base, 'differential-'))
+const owned = createStateFixture(resolve('.'), base, 'differential-')
+test.after(() => cleanupStateFixtures(resolve('.'), [owned]))
+const fixture = owned.root
 const project = join(fixture, 'project')
 mkdirSync(project, { mode: 0o700 })
 const scope = {

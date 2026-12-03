@@ -4,10 +4,13 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { applyUX, emptyState, runAt, validateState } from '../lib/ux-workflow/model.ts'
+import { cleanupStateFixtures, createStateFixture } from '../test-state.mjs'
 
 const base = path.resolve('.agent-state/runtime/ux-workflow-port/differential')
 fs.mkdirSync(base, { recursive: true, mode: 0o700 })
-const root = fs.mkdtempSync(path.join(base, 'original-'))
+const owned = createStateFixture(path.resolve('.'), base, 'original-')
+test.after(() => cleanupStateFixtures(path.resolve('.'), [owned]))
+const root = owned.root
 const original = path.join(root, 'original.ts')
 fs.copyFileSync(path.resolve(import.meta.dirname, 'oracles/letta/mahiro-ux-workflow.ts'), original)
 const statePath = path.join(root, 'letta-state.json')

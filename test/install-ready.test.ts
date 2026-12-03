@@ -14,6 +14,7 @@ import { installRTKHelper } from '../lib/guards/test/rtk-helper-fixture.mjs'
 import { resolveEvidenceBinding, readEvidenceState } from '../lib/evidence/store.ts'
 import { resolveUXBinding, readUXState } from '../lib/ux-workflow/store.ts'
 import { resolveRunBinding, readRunState } from '../lib/execution-run/store.ts'
+import { cleanupStateFixtures, createStateFixture } from '../test-state.mjs'
 
 const product = path.resolve(import.meta.dirname, '..')
 const evidence = path.join(
@@ -24,7 +25,8 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 
 test('owned profile upgrade: aliased Root, redundant guard package/bootstrap, additive worker, native dispatch/children and idempotent preserved data', async () => {
   fs.mkdirSync(evidence, { recursive: true, mode: 0o700 })
-  const dir = fs.mkdtempSync(path.join(evidence, 'one-install-'))
+  const owned = createStateFixture(product, evidence, 'one-install-')
+  const dir = owned.root
   const profile = path.join(dir, 'profile')
   const projectA = path.join(dir, 'project-a')
   const projectB = path.join(dir, 'project-b')
@@ -815,5 +817,6 @@ test('owned profile upgrade: aliased Root, redundant guard package/bootstrap, ad
       if (value === undefined) delete process.env[key!]
       else process.env[key!] = value
     }
+    cleanupStateFixtures(product, [owned])
   }
 })

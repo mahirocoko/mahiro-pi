@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+
+const product = path.resolve(import.meta.dirname, '..')
+const firstUseEvidence = fs.realpathSync(path.join(product, '.agent-state/runtime/first-use'))
 
 // Deliberately one serial subprocess: disposable installation + native SDK/Faux dispatch.
 // Full-suite, live-provider, rendered-TUI and human acceptance are separate gates.
@@ -38,4 +43,9 @@ test('first-use public installation and feature matrix preserves authorization c
   ]
   assert.equal(summary.controls, expectedControls.length, JSON.stringify(summary))
   assert.deepEqual(summary.controlIds.toSorted(), expectedControls.toSorted())
+  const resolvedEvidence = path.resolve(product, summary.evidence)
+  assert.equal(path.dirname(resolvedEvidence), firstUseEvidence)
+  assert.match(path.basename(resolvedEvidence), /^sdk-[A-Za-z0-9]{6}$/)
+  assert.equal(fs.lstatSync(resolvedEvidence).isSymbolicLink(), false)
+  fs.rmSync(resolvedEvidence, { recursive: true, force: true })
 })

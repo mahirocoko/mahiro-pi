@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
+import { cleanupStateFixtures, createStateFixture } from '../test-state.mjs'
 import {
   applyRun,
   emptyState,
@@ -58,7 +59,8 @@ const normalize = (value: any): any => {
 test('executable original Letta differential: all ten actions, legal/illegal transitions, handoff revision and replacement', async () => {
   const base = path.resolve('.agent-state/runtime/execution-run-port/differential')
   fs.mkdirSync(base, { recursive: true, mode: 0o700 })
-  const root = fs.mkdtempSync(path.join(base, 'case-'))
+  const owned = createStateFixture(path.resolve('.'), base, 'case-')
+  const root = owned.root
   const saved = {
     testing: process.env.MAHIRO_EXECUTION_RUN_TESTING,
     state: process.env.MAHIRO_EXECUTION_RUN_STATE_PATH,
@@ -599,6 +601,7 @@ test('executable original Letta differential: all ten actions, legal/illegal tra
       if (value === undefined) delete process.env[key!]
       else process.env[key!] = value
     }
+    cleanupStateFixtures(path.resolve('.'), [owned])
   }
 })
 

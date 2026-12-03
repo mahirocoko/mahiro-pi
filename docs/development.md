@@ -76,10 +76,10 @@ record bodies. They do not open
 a browser, mutate a current profile, prove provider consumption, complete R7-I/O/H
 or establish Mahiro visual/product/RAM acceptance.
 
-Heavy tiers require explicit scope and run serially:
+Heavy tiers require explicit scope and run serially at the top level (never concurrently across jobs):
 
-- `check:source`: the full serial source-test suite followed by whole-state accounting.
-- `check:public-sdk`: the offline public-SDK integration suite with owned-stage cleanup.
+- `check:source`: the full source-test suite followed by whole-state accounting. Tests that touch `.agent-state` or state fixtures stay serialized (`--test-concurrency=1`), while isolated `os.tmpdir()` suites run in a bounded parallel lane (`MAHIRO_PI_TEST_CONCURRENCY=1` forces full single-worker serial execution).
+- `check:public-sdk`: the offline public-SDK integration suite with owned-stage cleanup, keeping `.agent-state`-touching suites serialized while running `.agent-state`-free suites in parallel (`MAHIRO_PI_TEST_CONCURRENCY=1` forces serial execution).
 - `check:release`: fast, source, public-SDK, then final state accounting; the explicit combined release gate.
 
 These commands describe gates, not evidence that any full gate was run.
@@ -98,7 +98,7 @@ roots, return idempotent `cleanup()` and have a process-exit fallback. Prefer ex
 state before and after copying, removes its own new root on failure, and propagates
 `MAHIRO_PI_TEST_STATE_ROOT` to child/staged processes so accounting stays bound to
 the original checkout. Do not override this binding in nested jobs. The SDK gate
-captures suite failures, measures state, then cleans its three stages before rethrowing;
+captures suite failures, measures state, then cleans its owned stages before rethrowing;
 only three marked, completed `required-sdk-*` receipt directories with known flat
 contents are retained, with bounded log capture.
 Unknown or unmarked proof directories are not automatically removed. `check:types` uses the pinned public TypeScript **6.0.3** and Node 22
@@ -282,7 +282,10 @@ The required SDK suite has no supervisor timeout or output-overflow termination:
 its asynchronous runner drains both pipes until natural close, then flushes bounded
 private logs and console writes. Capture truncation or I/O failure fails the gate
 only after settlement; the private receipt records status/signal, PID/available
-PGID, drain certainty and a null timeout. The nonmutating standalone `--plan`
+PGID, drain certainty and a null timeout (plus `isolatedLane` when two-lane mode is
+active, leaving the three retained receipt files unchanged). Set
+`MAHIRO_PI_TEST_CONCURRENCY=1` to force single-worker serial execution across both
+`check:source` and `check:public-sdk`. The nonmutating standalone `--plan`
 preview retains its separate bounded timeout and absent-profile assertion.
 
 Keep one writer per checkout and serialize heavy tests/SDK/format/geometry jobs.

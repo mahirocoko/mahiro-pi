@@ -2,12 +2,15 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { after } from 'node:test'
+import { after, afterEach } from 'node:test'
 import { cleanupStateFixtures, createStateFixture } from '../test-state.mjs'
 
 const base = path.resolve('.agent-state/runtime/evidence-port/fixtures')
 fs.mkdirSync(base, { recursive: true, mode: 0o700 })
 const fixtures: ReturnType<typeof createStateFixture>[] = []
+afterEach(() => {
+  for (const owned of fixtures.splice(0)) owned.cleanup()
+})
 after(() => cleanupStateFixtures(path.resolve('.'), fixtures))
 export async function fixture() {
   const owned = createStateFixture(path.resolve('.'), base, 'offline-')
