@@ -45,7 +45,33 @@ import {
 } from './store.ts'
 
 const name = 'mh_skill_learning'
-const RPC_SKILLS_STATUS = 'mahiro-skills'
+const SKILLS_STATUS = 'mahiro-skills'
+
+export function formatSkillStatus(input: {
+  active: ReadonlyArray<{ slug: string }>
+  pending: string | null
+  hintCount: number
+  mode: SkillLearningMode
+}): string | undefined {
+  const hintSuffix = input.hintCount
+    ? ` · ${input.hintCount} ${input.hintCount === 1 ? 'hint' : 'hints'}`
+    : ''
+  if (input.pending) return 'Skill · reviewing'
+  if (input.active.length === 1) return `Skill · ${input.active[0]!.slug}${hintSuffix}`
+  if (input.active.length > 1) return `Skills · ${input.active.length} active${hintSuffix}`
+  if (input.hintCount > 0) return `Skills · ${input.hintCount} ${input.hintCount === 1 ? 'hint' : 'hints'}`
+  if (input.mode === 'verify-auto') return 'Skills · auto'
+  if (input.mode === 'off') return 'Skills · off'
+  return 'Skills · on'
+}
+
+const isInteractiveStatusContext = (ctx: ExtensionContext | undefined): ctx is ExtensionContext =>
+  Boolean(
+    ctx &&
+      (ctx.mode === 'rpc' || ctx.mode === 'tui') &&
+      ctx.hasUI === true &&
+      typeof ctx.ui?.setStatus === 'function',
+  )
 const sourceLimit = 32
 const maxSteps = 80
 const maxPendingSignals = 8
@@ -172,6 +198,8 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
   const turnLoadedSkills = new Set<string>()
   let pendingSignals: TrackedSignal[] = []
   const seenFingerprints = new Set<string>()
+  let statusCtx: ExtensionContext | undefined
+  let lastStatus: { sessionId: string | undefined; value: string | undefined } | undefined
 
   const resetTurnCapture = () => {
     turnSteps = []
@@ -346,20 +374,30 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
     ].join('\n')
   }
 
-  const refreshRpcStatus = (ctx: ExtensionContext) => {
-    if (ctx.mode !== 'rpc' || !ctx.hasUI || typeof ctx.ui?.setStatus !== 'function') return
+  const publishStatus = (ctx: ExtensionContext | undefined, value: string | undefined) => {
+    if (!isInteractiveStatusContext(ctx)) return
+    const sessionId = ctx.sessionManager?.getSessionId?.()
+    if (lastStatus && lastStatus.sessionId === sessionId && lastStatus.value === value) return
+    if (!lastStatus && value === undefined) return
+    lastStatus = { sessionId, value }
+    ctx.ui.setStatus(SKILLS_STATUS, value)
+  }
+
+  const refreshStatus = (ctx: ExtensionContext | undefined) => {
+    if (!isInteractiveStatusContext(ctx)) return
     try {
       const state = readSkillState(ctx)
-      const hintCount = pendingSignals.length
-      const hintSuffix = hintCount ? ` · ${hintCount} ${hintCount === 1 ? 'hint' : 'hints'}` : ''
-      let label: string | undefined
-      if (state.pending) label = 'Skill · reviewing'
-      else if (state.active.length === 1) label = `Skill · ${state.active[0]!.slug}${hintSuffix}`
-      else if (state.active.length > 1) label = `Skills · ${state.active.length} active${hintSuffix}`
-      else if (hintCount > 0) label = `Skills · ${hintCount} ${hintCount === 1 ? 'hint' : 'hints'}`
-      ctx.ui.setStatus(RPC_SKILLS_STATUS, label)
+      publishStatus(
+        ctx,
+        formatSkillStatus({
+          active: state.active,
+          pending: state.pending,
+          hintCount: pendingSignals.length,
+          mode: state.entry.mode,
+        }),
+      )
     } catch {
-      ctx.ui.setStatus(RPC_SKILLS_STATUS, undefined)
+      publishStatus(ctx, undefined)
     }
   }
 
@@ -407,10 +445,34 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
     if (id && pending?.reviewer === id) pending = undefined
   })
 
+  pi.on('session_start', (_event, ctx) => {
+    if (!native.getSubagentIdentity(ctx.sessionManager) && isInteractiveStatusContext(ctx)) {
+      if (statusCtx && statusCtx.sessionManager?.getSessionId?.() !== ctx.sessionManager?.getSessionId?.()) {
+        publishStatus(statusCtx, undefined)
+        lastStatus = undefined
+      }
+      statusCtx = ctx
+      refreshStatus(ctx)
+    }
+  })
+
+  if (typeof pi.events?.on === 'function') {
+    pi.events.on('permissions:ready', (payload: unknown) => {
+      if (!statusCtx || !payload || typeof payload !== 'object') return
+      const eventSessionId = (payload as { sessionId?: unknown }).sessionId
+      const currentSessionId = statusCtx.sessionManager?.getSessionId?.()
+      if (typeof eventSessionId === 'string' && eventSessionId && eventSessionId === currentSessionId) {
+        refreshStatus(statusCtx)
+      }
+    })
+  }
+
   pi.on('session_shutdown', (_event, ctx) => {
     forget()
-    if (ctx.mode === 'rpc' && ctx.hasUI && typeof ctx.ui?.setStatus === 'function')
-      ctx.ui.setStatus(RPC_SKILLS_STATUS, undefined)
+    const target = statusCtx ?? ctx
+    statusCtx = undefined
+    publishStatus(target, undefined)
+    lastStatus = undefined
   })
 
   pi.on('tool_result', (event, ctx) => {
@@ -525,7 +587,7 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
       seenFingerprints.add(signal.id)
       if (pendingSignals.length >= maxPendingSignals) pendingSignals = pendingSignals.slice(1)
       pendingSignals.push(signal)
-      refreshRpcStatus(ctx)
+      refreshStatus(ctx)
       if (entry.mode === 'ask' && ctx.hasUI && typeof ctx.ui?.notify === 'function') {
         ctx.ui.notify(
           `Skill suggestion (${signal.kind}): ${signal.summary} · Run /mh-skills signals to inspect.`,
@@ -591,7 +653,7 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
               registerTool()
               registered = true
             }
-            refreshRpcStatus(ctx)
+            refreshStatus(ctx)
             ctx.ui.notify(
               `Learned Skills profile defaults updated: enabled=${updated.enabled}, mode=${updated.mode}`,
               'info',
@@ -626,7 +688,7 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
               nextMode as SkillLearningMode,
               (paths) => Boolean(primary(ctx)) && paths.every((path) => pathPermitted(ctx, path, true)),
             )
-            refreshRpcStatus(ctx)
+            refreshStatus(ctx)
             ctx.ui.notify(`Learned Skills mode updated: ${nextMode}`, 'info')
             return
           }
@@ -634,7 +696,7 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
             ctx.ui.notify(usage, 'warning')
             return
           }
-          refreshRpcStatus(ctx)
+          refreshStatus(ctx)
           ctx.ui.notify(
             subcommand === 'json'
               ? JSON.stringify(
@@ -686,7 +748,7 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
         registerTool()
         registered = true
       }
-      refreshRpcStatus(ctx)
+      refreshStatus(ctx)
       const selected = learned(ctx)
       if (selected.length) return { skillPaths: selected.map((skill) => skill.path) }
     } catch {
@@ -728,6 +790,7 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
         disableModelInvocation: false,
       }))
     if (toAdd.length) event.systemPromptOptions.skills = [...event.systemPromptOptions.skills, ...toAdd]
+    refreshStatus(ctx)
 
     const primaryEntry = primary(ctx)
     if (!primaryEntry) return
@@ -793,7 +856,7 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
               input.id,
               (paths) => primary(ctx) !== undefined && paths.every((path) => pathPermitted(ctx, path, true)),
             )
-            refreshRpcStatus(ctx)
+            refreshStatus(ctx)
             return reply({ status: 'dismissed', id: input.id })
           }
 
@@ -1002,7 +1065,7 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
               )
                 return text('Review dispatch not verified. Inspect native Subagents; do not blindly retry.')
               pending = { service, reviewer: id, reviewKey, draft }
-              refreshRpcStatus(ctx)
+              refreshStatus(ctx)
               return reply({ reviewer: id, status: 'reviewing' })
             } finally {
               reviewBusy = false
@@ -1035,13 +1098,13 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
                 Buffer.byteLength(terminal.result) > 8192))
           ) {
             pending = undefined
-            refreshRpcStatus(ctx)
+            refreshStatus(ctx)
             return reply({ status: 'rejected', activeChanged: false })
           }
           if (terminal.status !== 'completed' || sources.get(job.reviewer)?.startedAt === undefined)
             return text('Collect the completed native verifier result first.')
           pending = undefined
-          refreshRpcStatus(ctx)
+          refreshStatus(ctx)
           const verification = report(ctx, job.reviewer, 'verifier').trim()
           if (verification !== `APPROVE ${job.reviewKey}`)
             return reply({ status: 'rejected', activeChanged: false })
@@ -1118,7 +1181,7 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
                 ? 'deprecated'
                 : 'published'
           const outcome = { status, ...change }
-          refreshRpcStatus(ctx)
+          refreshStatus(ctx)
           return reply(outcome)
         } catch (error) {
           return text(

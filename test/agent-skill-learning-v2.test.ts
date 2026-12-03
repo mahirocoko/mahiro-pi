@@ -16,6 +16,7 @@ import test from 'node:test'
 import * as ai from '@earendil-works/pi-ai'
 import * as sdk from '@earendil-works/pi-coding-agent'
 import type { SubagentsService } from '@gotgenes/pi-subagents'
+import { formatSkillStatus } from '../lib/agent-skill-learning/pilot.ts'
 import {
   detectSkillLoad,
   detectUserCorrection,
@@ -685,6 +686,7 @@ test('full SDK v2 flow: worktree primary, main creation + live prompt sync, load
     const service = services.get(worktree)
     const createReader = readers.get(worktree)
     assert.ok(service && createReader)
+    assert.equal(statuses.get('mahiro-skills'), 'Skills · on')
 
     const runCalls = async (calls: Array<{ name: string; args: ai.JsonObject }>, prompt = 'Main turn') => {
       await session.waitForIdle()
@@ -986,18 +988,23 @@ test('SDK live /mh-skills profile command enables an unenrolled trusted Git repo
     sessions.push(session)
 
     const notices: string[] = []
+    const statuses = new Map<string, string | undefined>()
     await session.bindExtensions({
       mode: 'rpc',
       uiContext: {
         notify(text: string) {
           notices.push(text)
         },
-        setStatus() {},
+        setStatus(keyName: string, value: string | undefined) {
+          if (value === undefined) statuses.delete(keyName)
+          else statuses.set(keyName, value)
+        },
         setWidget() {},
       } as any,
     })
 
     // Initially off & not registered
+    assert.equal(statuses.has('mahiro-skills'), false)
     await session.prompt('/mh-skills status')
     assert.match(notices.at(-1) ?? '', /Learned Skills unavailable/)
     assert.equal(
@@ -1005,12 +1012,19 @@ test('SDK live /mh-skills profile command enables an unenrolled trusted Git repo
       false,
     )
 
-    // Read profile defaults & turn on profile-wide verify-auto live
+    // Read profile defaults & turn on profile-wide defaults live
     await session.prompt('/mh-skills profile')
     assert.match(notices.at(-1) ?? '', /enabled=false, mode=ask/)
 
+    await session.prompt('/mh-skills profile on')
+    assert.equal(statuses.get('mahiro-skills'), 'Skills · on')
+
+    await session.prompt('/mh-skills profile off')
+    assert.equal(statuses.has('mahiro-skills'), false)
+
     await session.prompt('/mh-skills profile verify-auto')
     assert.match(notices.at(-1) ?? '', /updated: enabled=true, mode=verify-auto/)
+    assert.equal(statuses.get('mahiro-skills'), 'Skills · auto')
     assert.equal(
       session.getAllTools().some((tool) => tool.name === action),
       true,
@@ -1018,6 +1032,214 @@ test('SDK live /mh-skills profile command enables an unenrolled trusted Git repo
 
     await session.prompt('/mh-skills status')
     assert.match(notices.at(-1) ?? '', /verify-auto · profile/)
+
+    await session.prompt('/mh-skills mode off')
+    assert.equal(statuses.get('mahiro-skills'), 'Skills · off')
+  } finally {
+    for (const session of sessions.reverse()) {
+      await session.extensionRunner?.emit({ type: 'session_shutdown', reason: 'quit' }).catch(() => {})
+      await session.dispose()
+    }
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('formatSkillStatus formats 0-skill, hint, active, and reviewing states cleanly', () => {
+  assert.equal(formatSkillStatus({ active: [], pending: null, hintCount: 0, mode: 'ask' }), 'Skills · on')
+  assert.equal(
+    formatSkillStatus({ active: [], pending: null, hintCount: 0, mode: 'verify-auto' }),
+    'Skills · auto',
+  )
+  assert.equal(formatSkillStatus({ active: [], pending: null, hintCount: 0, mode: 'off' }), 'Skills · off')
+  assert.equal(formatSkillStatus({ active: [], pending: null, hintCount: 1, mode: 'ask' }), 'Skills · 1 hint')
+  assert.equal(
+    formatSkillStatus({ active: [], pending: null, hintCount: 2, mode: 'verify-auto' }),
+    'Skills · 2 hints',
+  )
+  assert.equal(
+    formatSkillStatus({ active: [{ slug: 'alpha-rule' }], pending: null, hintCount: 0, mode: 'ask' }),
+    'Skill · alpha-rule',
+  )
+  assert.equal(
+    formatSkillStatus({ active: [{ slug: 'alpha-rule' }], pending: null, hintCount: 1, mode: 'ask' }),
+    'Skill · alpha-rule · 1 hint',
+  )
+  assert.equal(
+    formatSkillStatus({
+      active: [{ slug: 'alpha-rule' }, { slug: 'beta-rule' }],
+      pending: null,
+      hintCount: 0,
+      mode: 'ask',
+    }),
+    'Skills · 2 active',
+  )
+  assert.equal(
+    formatSkillStatus({
+      active: [{ slug: 'alpha-rule' }, { slug: 'beta-rule' }],
+      pending: null,
+      hintCount: 2,
+      mode: 'verify-auto',
+    }),
+    'Skills · 2 active · 2 hints',
+  )
+  assert.equal(
+    formatSkillStatus({
+      active: [{ slug: 'alpha-rule' }, { slug: 'beta-rule' }],
+      pending: 'reviewer-1',
+      hintCount: 2,
+      mode: 'ask',
+    }),
+    'Skill · reviewing',
+  )
+})
+
+test('SDK mahiro-skills badge renders in Pi TUI and stays silent in non-UI sessions', {
+  timeout: 60_000,
+}, async () => {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'mahiro-skill-tui-status-'))
+  const project = join(root, 'repo')
+  const profile = join(root, 'agent')
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR
+  process.env.PI_CODING_AGENT_DIR = profile
+  const sessions: sdk.AgentSession[] = []
+  try {
+    make(project, '.git')
+    make(profile, 'agents')
+    make(profile, 'preferences')
+    make(profile, 'extensions', 'pi-permission-system')
+    save(join(profile, 'settings.json'), {
+      packages: [{ source: product, extensions: ['-extensions/mahiro-native-utilities.ts'] }, pss, native],
+      cacheWarming: 'off',
+      retry: { enabled: false },
+      compaction: { enabled: false },
+    })
+    save(join(profile, 'subagents.json'), { excludedExtensionPackages: [native], maxConcurrent: 1 })
+    save(join(profile, 'auth.json'), { [provider]: { type: 'api_key', key: 'FIXTURE_ONLY' } })
+    const store = learningRoot(profile)
+    const storeParent = join(profile, 'preferences')
+    const storePaths = { [storeParent]: 'allow', [store]: 'allow', [`${store}/*`]: 'allow' }
+    save(join(profile, 'extensions', 'pi-permission-system', 'config.json'), {
+      permission: {
+        '*': 'ask',
+        mh_skill_learning: 'allow',
+        skill: 'allow',
+        path_read: storePaths,
+        path_write: storePaths,
+        external_directory_read: storePaths,
+        external_directory_write: storePaths,
+      },
+      authorizerChain: [],
+      yoloMode: false,
+    })
+    configureScope(profile, project, true, 'ask')
+
+    const faux = ai.fauxProvider({ provider, models: [{ id: 'main' }] })
+    const credentials = new ai.InMemoryCredentialStore()
+    await credentials.modify(provider, async () => ({ type: 'api_key', key: 'FIXTURE_ONLY' }))
+    const modelRuntime = await sdk.ModelRuntime.create({
+      credentials,
+      modelsPath: null,
+      allowModelNetwork: false,
+      refreshOnCreate: false,
+    })
+    modelRuntime.registerNativeProvider(faux.provider)
+    await modelRuntime.refresh({ allowNetwork: false })
+    faux.setResponses([() => ai.fauxAssistantMessage('Done.'), () => ai.fauxAssistantMessage('Done.')])
+
+    const settingsManager = sdk.SettingsManager.create(project, profile)
+    const resourceLoader = new sdk.DefaultResourceLoader({
+      cwd: project,
+      agentDir: profile,
+      settingsManager,
+      disabledBuiltinExtensions: ['mcp'],
+    })
+    await resourceLoader.reload()
+
+    // 1) Pi TUI session with hasUI=true renders and clears mahiro-skills
+    const { session: tuiSession } = await sdk.createAgentSession({
+      cwd: project,
+      agentDir: profile,
+      settingsManager,
+      resourceLoader,
+      modelRuntime,
+      model: faux.getModel('main'),
+      sessionManager: sdk.SessionManager.create(project, join(root, 'sessions-tui')),
+    })
+    sessions.push(tuiSession)
+
+    const tuiStatuses = new Map<string, string | undefined>()
+    const tuiStatusLog: Array<[string, string | undefined]> = []
+    await tuiSession.bindExtensions({
+      mode: 'tui',
+      uiContext: {
+        notify() {},
+        setStatus(keyName: string, value: string | undefined) {
+          tuiStatusLog.push([keyName, value])
+          if (value === undefined) tuiStatuses.delete(keyName)
+          else tuiStatuses.set(keyName, value)
+        },
+        setWidget() {},
+        setWorkingMessage() {},
+        setWorkingIndicator() {},
+      } as any,
+    })
+
+    assert.equal(tuiStatuses.get('mahiro-skills'), 'Skills · on')
+    await tuiSession.prompt('/mh-skills mode verify-auto')
+    assert.equal(tuiStatuses.get('mahiro-skills'), 'Skills · auto')
+    await tuiSession.extensionRunner?.emit({ type: 'session_shutdown', reason: 'quit' })
+    assert.equal(tuiStatuses.has('mahiro-skills'), false)
+    assert.deepEqual(
+      tuiStatusLog.filter(([keyName]) => keyName === 'mahiro-skills'),
+      [
+        ['mahiro-skills', 'Skills · on'],
+        ['mahiro-skills', 'Skills · auto'],
+        ['mahiro-skills', undefined],
+      ],
+    )
+
+    // 2) Non-UI / non-interactive sessions never emit mahiro-skills
+    const nonUiSetStatusCalls: Array<[string, string | undefined]> = []
+    const { session: printSession } = await sdk.createAgentSession({
+      cwd: project,
+      agentDir: profile,
+      settingsManager,
+      resourceLoader,
+      modelRuntime,
+      model: faux.getModel('main'),
+      sessionManager: sdk.SessionManager.create(project, join(root, 'sessions-print')),
+    })
+    sessions.push(printSession)
+    await printSession.bindExtensions({
+      mode: 'print',
+      uiContext: {
+        notify() {},
+        setStatus(keyName: string, value: string | undefined) {
+          nonUiSetStatusCalls.push([keyName, value])
+        },
+        setWidget() {},
+      } as any,
+    })
+    await printSession.prompt('Print turn')
+
+    const { session: tuiNoUiSession } = await sdk.createAgentSession({
+      cwd: project,
+      agentDir: profile,
+      settingsManager,
+      resourceLoader,
+      modelRuntime,
+      model: faux.getModel('main'),
+      sessionManager: sdk.SessionManager.create(project, join(root, 'sessions-tui-noui')),
+    })
+    sessions.push(tuiNoUiSession)
+    await tuiNoUiSession.bindExtensions({ mode: 'tui' })
+    await tuiNoUiSession.prompt('No-UI TUI turn')
+    assert.deepEqual(
+      nonUiSetStatusCalls.filter(([keyName]) => keyName === 'mahiro-skills'),
+      [],
+    )
   } finally {
     for (const session of sessions.reverse()) {
       await session.extensionRunner?.emit({ type: 'session_shutdown', reason: 'quit' }).catch(() => {})

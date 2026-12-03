@@ -92,6 +92,13 @@ Their colors, scripts and runtime integration are not imported.
   ordinary `ask` default. It reads no config files directly, grants no
   authority, stays silent in headless/subagent runs, and coexists with PSS
   46.1.1's runtime-only `permission-system: auto-approve` indicator.
+- Learned skill status (`mahiro-skills`) renders in both the Pi TUI footer
+  right-aligned group and interactive `hasUI` RPC sessions such as T3 Code
+  using plain-text labels without emoji (`Skills · on`, `Skills · auto`,
+  `Skills · off`, `Skill · <slug>`, `Skills · <N> active`, `Skills · <N> hint(s)`,
+  or `Skill · reviewing`). It stays omitted in unenrolled repositories,
+  subagent children, and non-UI runs. See
+  [project skill learning](skill-learning.md).
 
 Model identity and safety warnings take priority over optional detail. Public
 visible width/truncation preserves Thai and emoji graphemes.
