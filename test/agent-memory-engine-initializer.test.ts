@@ -31,7 +31,7 @@ function fixture() {
   mkdirSync(home, { mode: 0o700 })
   writeFileSync(
     join(home, '.gitconfig'),
-    '[user]\n name = Synthetic initializer\n email = fixture@example.invalid\n[init]\n defaultBranch = main\n',
+    '[user]\n name = Synthetic initializer\n email = fixture@example.invalid\n[init]\n defaultBranch = main\n[maintenance]\n auto = false\n[gc]\n auto = 0\n',
     { mode: 0o600 },
   )
   const previous = { ...process.env }
