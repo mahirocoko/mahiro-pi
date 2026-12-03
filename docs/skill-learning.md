@@ -94,7 +94,7 @@ exact-role native `verifier` review** before `publish` can activate it:
    publishes it.
 3. **Main revision (`review_main_revision`)**: Main proposes an `update` or
    `extend` of an existing active skill (`description`, `instructions`,
-   `rationale`). Non-ASCII / shrink protection (`revisionKeepsSkill`, inspired by
+   `rationale`, and optional `signalId`). Non-ASCII / shrink protection (`revisionKeepsSkill`, inspired by
    OpenBot) rejects accidental truncation (>25% loss on `update`, >5% on `extend`,
    or dropped non-ASCII characters such as Thai instructions) unless
    `allowShrink: true` is explicitly supplied.
@@ -122,6 +122,9 @@ immediate recovery successor) and settled-turn outcomes:
     successful recovery step.
   - `correction` — an English or Thai procedural correction in the user prompt
     followed by successful workspace actions.
+  Routine read-only search/lookup misses (`rg`, `grep`, `git grep`, `read`,
+  `find`, `ls`, etc.) and diagnostic read-only follow-ups are filtered out of
+  recovery detection so normal exploration does not produce false-positive hints.
 - **Modes**:
   - `off` — no step capture, signal notifications, or turn hints.
   - `ask` — emits one concise notification on `agent_settled` and queues the

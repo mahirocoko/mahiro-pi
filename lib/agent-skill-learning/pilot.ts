@@ -123,6 +123,7 @@ const schema = Type.Union([
     instructions: Type.String({ minLength: 1, maxLength: maxDraft }),
     operation: Type.Optional(reviseOperationSchema),
     allowShrink: Type.Optional(Type.Boolean()),
+    signalId: Type.Optional(Type.String({ pattern: '^[a-f0-9]{16}$' })),
   }),
   Type.Object({
     action: Type.Literal('review_main_create'),
@@ -881,6 +882,8 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
             if (input.action === 'review_main_revision') {
               if (!activeEntry) return text('Main can only propose a revision of an active skill.')
               validateDraft({ description: 'Rationale', instructions: input.rationale })
+              if (input.signalId && !signalIdPattern.test(input.signalId))
+                return text('Invalid signal identifier.')
               const op: 'update' | 'extend' = input.operation === 'extend' ? 'extend' : 'update'
               ensurePreservesExistingBody(
                 ctx,
@@ -903,6 +906,7 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
                 operation: op,
                 targets: 'active',
                 ...(input.allowShrink ? { allowShrink: true } : {}),
+                ...(input.signalId ? { signalId: input.signalId } : {}),
               }
               reviewInstructions =
                 'Independently review a proposed Markdown-only project procedure: reject if unsupported by the current repo, one-off, redundant, unsafe, private, or authority-changing'

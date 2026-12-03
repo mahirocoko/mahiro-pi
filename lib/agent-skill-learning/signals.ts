@@ -9,6 +9,7 @@ export interface WorkStep {
   failed?: true
   error?: string
   loadedSkill?: string
+  readOnlyLookup?: true
 }
 
 export interface SkillSignal {
@@ -46,8 +47,9 @@ export function redactSignalText(raw: string, maxLen = 180): string {
   const cleaned = raw
     .replace(/[\x00-\x1f\x7f]+/g, ' ')
     .replace(/https?:\/\/\S+/gi, '[url]')
-    .replace(/(?:^|\s)(?:~\/|\/(?:Users|home|var|private|etc)\/\S*)/g, (m) =>
-      m.startsWith(' ') ? ' [path]' : '[path]',
+    .replace(
+      /(^|[\s="'(])(?:(?:\$HOME|\$\{HOME\}|~)\/|\/(?:Users|home|var|private|etc)\/)[^\s'"`;|&<>()]*/g,
+      '$1[path]',
     )
     .replace(/-----BEGIN [A-Z0-9 ]+-----/g, '[redacted-key]')
     .replace(/\b(?:sk-(?:proj-)?[a-z0-9_-]{12,}|gh[pousr]_[a-z0-9]{16,})\b/gi, '[redacted-token]')
@@ -104,12 +106,265 @@ export function detectSkillLoad(
   return undefined
 }
 
+const EXPLORATION_TOOLS = new Set(['read', 'grep', 'find', 'ls'])
+const READ_ONLY_SHELL_COMMANDS = new Set([
+  'rg',
+  'grep',
+  'egrep',
+  'fgrep',
+  'ag',
+  'ack',
+  'fd',
+  'find',
+  'ls',
+  'll',
+  'la',
+  'tree',
+  'cat',
+  'head',
+  'tail',
+  'nl',
+  'bat',
+  'less',
+  'more',
+  'wc',
+  'stat',
+  'file',
+  'which',
+  'whereis',
+  'command',
+  'type',
+  'pwd',
+  'dirname',
+  'basename',
+  'realpath',
+  'readlink',
+  'test',
+  '[',
+  '[[',
+  'get-childitem',
+  'get-content',
+  'select-string',
+])
+const READ_ONLY_GIT_SUBCOMMANDS = new Set(['grep', 'status', 'diff', 'log', 'show', 'rev-parse'])
+const GIT_FLAGS_WITH_VALUE = new Set([
+  '-C',
+  '-c',
+  '--git-dir',
+  '--work-tree',
+  '--namespace',
+  '--super-prefix',
+  '--config-env',
+])
+const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/
+
+function splitShellSegments(command: string): string[] {
+  const segments: string[] = []
+  let current = ''
+  let quote: "'" | '"' | null = null
+  let escaped = false
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!
+    if (escaped) {
+      current += ch
+      escaped = false
+      continue
+    }
+    if (quote !== "'" && ch === '\\') {
+      current += ch
+      escaped = true
+      continue
+    }
+    if (quote) {
+      if (ch === quote) quote = null
+      current += ch
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      current += ch
+      continue
+    }
+    if (ch === ';' || ch === '\n') {
+      if (current.trim()) segments.push(current.trim())
+      current = ''
+      continue
+    }
+    if ((ch === '&' || ch === '|') && command[i + 1] === ch) {
+      if (current.trim()) segments.push(current.trim())
+      current = ''
+      i += 1
+      continue
+    }
+    if (ch === '|') {
+      if (current.trim()) segments.push(current.trim())
+      current = ''
+      continue
+    }
+    current += ch
+  }
+  if (current.trim()) segments.push(current.trim())
+  return segments
+}
+
+function tokenizeShellSegment(segment: string): string[] {
+  const tokens: string[] = []
+  let current = ''
+  let quote: "'" | '"' | null = null
+  let escaped = false
+  for (let i = 0; i < segment.length; i += 1) {
+    const ch = segment[i]!
+    if (escaped) {
+      current += ch
+      escaped = false
+      continue
+    }
+    if (quote !== "'" && ch === '\\') {
+      current += ch
+      escaped = true
+      continue
+    }
+    if (quote) {
+      if (ch === quote) quote = null
+      current += ch
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      current += ch
+      continue
+    }
+    if (/\s/.test(ch)) {
+      if (current) {
+        tokens.push(current)
+        current = ''
+      }
+      continue
+    }
+    current += ch
+  }
+  if (current) tokens.push(current)
+  return tokens
+}
+
+function unquoteToken(token: string): string {
+  if (
+    token.length >= 2 &&
+    ((token[0] === "'" && token.at(-1) === "'") || (token[0] === '"' && token.at(-1) === '"'))
+  )
+    return token.slice(1, -1)
+  return token
+}
+
+function stripShellPrefixTokens(tokens: readonly string[]): string[] {
+  let idx = 0
+  while (idx < tokens.length) {
+    const raw = tokens[idx]!
+    if (raw === 'env' || ENV_ASSIGN_RE.test(raw)) {
+      idx += 1
+      continue
+    }
+    break
+  }
+  return tokens.slice(idx)
+}
+
+function isAssignmentOrCd(segment: string): boolean {
+  const tokens = tokenizeShellSegment(segment)
+  if (!tokens.length) return true
+  if (unquoteToken(tokens[0]!) === 'cd') return true
+  if (tokens[0] === 'export') return tokens.slice(1).every((token) => ENV_ASSIGN_RE.test(token))
+  return stripShellPrefixTokens(tokens).length === 0
+}
+
+function hasNonNullOutputRedirect(segment: string): boolean {
+  let quote: "'" | '"' | null = null
+  let escaped = false
+  for (let i = 0; i < segment.length; i += 1) {
+    const ch = segment[i]!
+    if (escaped) {
+      escaped = false
+      continue
+    }
+    if (quote !== "'" && ch === '\\') {
+      escaped = true
+      continue
+    }
+    if (quote) {
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      continue
+    }
+    if (ch !== '>') continue
+    const fd = i > 0 ? segment[i - 1] : ''
+    let after = segment.slice(i + 1)
+    if (after.startsWith('>')) after = after.slice(1)
+    const trimmedAfter = after.trimStart()
+    if (
+      fd === '2' &&
+      (/^\/dev\/null(?=$|[\s;|&)])/.test(trimmedAfter) || /^&1(?=$|[\s;|&)])/.test(trimmedAfter))
+    )
+      continue
+    if ((fd === '' || fd === '1') && /^&2(?=$|[\s;|&)])/.test(trimmedAfter)) continue
+    return true
+  }
+  return false
+}
+
+function isReadOnlyGitInvocation(tokens: readonly string[]): boolean {
+  let i = 1
+  while (i < tokens.length) {
+    const token = unquoteToken(tokens[i]!)
+    if (GIT_FLAGS_WITH_VALUE.has(token)) {
+      i += 2
+      continue
+    }
+    if (token.startsWith('-')) {
+      i += 1
+      continue
+    }
+    return READ_ONLY_GIT_SUBCOMMANDS.has(token.toLowerCase())
+  }
+  return false
+}
+
+function isReadOnlyShellSegment(segment: string): boolean {
+  if (hasNonNullOutputRedirect(segment)) return false
+  const cmdTokens = stripShellPrefixTokens(tokenizeShellSegment(segment))
+  if (!cmdTokens.length) return false
+  const head = basename(unquoteToken(cmdTokens[0]!)).toLowerCase()
+  if (READ_ONLY_SHELL_COMMANDS.has(head)) return true
+  if (head === 'git') return isReadOnlyGitInvocation(cmdTokens)
+  return false
+}
+
+function isReadOnlyShellCommand(command: string): boolean {
+  const nonTrivial = splitShellSegments(command).filter((segment) => !isAssignmentOrCd(segment))
+  return nonTrivial.length > 0 && nonTrivial.every(isReadOnlyShellSegment)
+}
+
+function summarizeShellCommand(command: string): string {
+  const segments = splitShellSegments(command)
+  const target = segments.find((segment) => !isAssignmentOrCd(segment)) ?? segments[0] ?? command
+  const rawTokens = tokenizeShellSegment(target)
+  const stripped = stripShellPrefixTokens(rawTokens)
+  const chosen = (stripped.length ? stripped : rawTokens).slice(0, 4).map((token) => {
+    if (token.length <= 64) return token
+    const first = token[0]
+    if ((first === "'" || first === '"') && token.at(-1) === first) return `${token.slice(0, 60)}...${first}`
+    return `${token.slice(0, 61)}...`
+  })
+  return redactSignalText(chosen.join(' '), 120)
+}
+
 function summarizeInput(toolName: string, input: Record<string, unknown>): string {
   if (toolName === 'bash' || toolName === 'powershell') {
     const cmd = typeof input.command === 'string' ? input.command.trim() : ''
     if (!cmd) return toolName
-    const tokens = cmd.split(/\s+/).slice(0, 4).join(' ')
-    return redactSignalText(tokens, 120)
+    return summarizeShellCommand(cmd) || toolName
   }
   if (toolName === 'subagent') {
     const role = typeof input.subagent_type === 'string' ? input.subagent_type.trim() : 'agent'
@@ -156,24 +411,44 @@ export function extractWorkStep(
   if (event.toolName === 'mh_skill_learning') return undefined
   const loaded = detectSkillLoad(event, catalogRoot)
   const error = event.isError ? firstErrorLine(event.content) : undefined
+  const command =
+    (event.toolName === 'bash' || event.toolName === 'powershell') && typeof event.input.command === 'string'
+      ? event.input.command
+      : undefined
+  const readOnlyLookup =
+    EXPLORATION_TOOLS.has(event.toolName) || (command !== undefined && isReadOnlyShellCommand(command))
   return {
     tool: event.toolName,
     summary: loaded ? `${event.toolName} ${loaded.slug}` : summarizeInput(event.toolName, event.input),
     ...(event.isError ? { failed: true as const } : {}),
     ...(error ? { error } : {}),
     ...(loaded ? { loadedSkill: loaded.slug } : {}),
+    ...(readOnlyLookup ? { readOnlyLookup: true as const } : {}),
   }
 }
 
+function isReadOnlyLookupStep(step: WorkStep): boolean {
+  if (step.readOnlyLookup === true) return true
+  if (EXPLORATION_TOOLS.has(step.tool)) return true
+  if (step.tool === 'bash' || step.tool === 'powershell') return isReadOnlyShellCommand(step.summary)
+  return false
+}
+
 /**
- * Retain every failed step alongside its immediate recovery successor first,
+ * Retain every actionable failed step alongside its immediate recovery successor first,
  * then fill remaining budget up to `limit` with the newest steps (preserving order).
  */
 export function trimWorkSteps(steps: readonly WorkStep[], limit = 80): WorkStep[] {
   if (steps.length <= limit) return [...steps]
   const kept = new Set<number>()
   steps.forEach((step, index) => {
-    if (!step.failed || kept.size >= limit) return
+    if (
+      !step.failed ||
+      isTransientEnvironmentError(step.error) ||
+      isReadOnlyLookupStep(step) ||
+      kept.size >= limit
+    )
+      return
     kept.add(index)
     if (index + 1 < steps.length && kept.size < limit) kept.add(index + 1)
   })
@@ -207,6 +482,7 @@ function fingerprint(kind: SkillSignalKind, targetSlug: string | undefined, key:
 function isRecoveryPair(prev: WorkStep, next: WorkStep): boolean {
   if (!prev.failed || next.failed) return false
   if (isTransientEnvironmentError(prev.error)) return false
+  if (isReadOnlyLookupStep(prev) || isReadOnlyLookupStep(next)) return false
   return next.tool !== prev.tool || next.summary !== prev.summary
 }
 
@@ -294,9 +570,8 @@ export function evaluateTurnSignals(input: {
 
   if (userCorrected && steps.some((step) => !step.failed && ACTION_TOOLS.has(step.tool))) {
     const successSteps = steps.filter((step) => !step.failed && ACTION_TOOLS.has(step.tool)).slice(-2)
-    const suggestedAction: 'create' | 'update' = loadedActiveSlug ? 'update' : 'create'
     const key = successSteps.map((step) => step.summary).join(';')
-    const id = fingerprint('correction', loadedActiveSlug, key)
+    const id = fingerprint('correction', undefined, key)
     if (seenFingerprints.has(id)) return null
     const summary = redactSignalText(
       `User corrected procedure followed by ${successSteps.map((s) => s.summary).join(', ')}`,
@@ -304,8 +579,7 @@ export function evaluateTurnSignals(input: {
     return {
       id,
       kind: 'correction',
-      suggestedAction,
-      ...(loadedActiveSlug ? { targetSlug: loadedActiveSlug } : {}),
+      suggestedAction: 'create',
       summary,
       evidenceSteps: successSteps,
       createdAt,

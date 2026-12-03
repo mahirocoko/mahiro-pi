@@ -375,11 +375,25 @@ test('signals.ts distills work steps, redacts secrets, detects loads, and evalua
   assert.ok(trimmed.some((s) => s.summary === 'pnpm broken' && s.failed))
   assert.ok(trimmed.some((s) => s.summary === 'pnpm fixed'))
 
-  // redactSignalText strips URLs, home/host paths, tokens, passwords, and control chars
+  // redactSignalText strips URLs, home/host paths ($HOME / ${HOME} / ~ / /Users), tokens, passwords, and control chars
   const redacted = redactSignalText(
-    'check https://secret.example/foo ~/private/key /Users/alice/foo sk-proj-abcdef1234567890 password=hunter2\nok',
+    'check https://secret.example/foo ~/private/key /Users/alice/foo p="$HOME/ghq/github.com/pingdotgg/t3code" ${HOME}/.ssh/id_rsa sk-proj-abcdef1234567890 password=hunter2\nok',
   )
-  assert.doesNotMatch(redacted, /https:\/\/|\/Users\/|~\/|sk-proj-|hunter2|\n/)
+  assert.doesNotMatch(redacted, /https:\/\/|\/Users\/|~\/|\$HOME|\$\{HOME\}|pingdotgg|sk-proj-|hunter2|\n/)
+
+  // extractWorkStep strips leading assignment/cd noise, preserves balanced quotes, and marks read-only lookups
+  const rgStep = extractWorkStep(
+    {
+      toolName: 'bash',
+      isError: true,
+      input: { command: `p="$HOME/ghq/github.com/pingdotgg/t3code"; rg -n 'class Foo'` },
+      content: [{ type: 'text', text: 'Command exited with code 1' }],
+    },
+    catalogRoot,
+  )
+  assert.equal(rgStep?.readOnlyLookup, true)
+  assert.equal(rgStep?.summary, "rg -n 'class Foo'")
+  assert.doesNotMatch(rgStep?.summary ?? '', /\$HOME|pingdotgg|\bp=/)
 
   // detectSkillLoad handles skill, read, and read-only bash while skipping sed -i and errors
   assert.deepEqual(
@@ -438,7 +452,7 @@ test('signals.ts distills work steps, redacts secrets, detects loads, and evalua
     undefined,
   )
 
-  // Transient error & blind retry filtering
+  // Transient error, read-only exploration misses, and diagnostic lookups are filtered out
   assert.equal(isTransientEnvironmentError('ENOENT: no such file'), true)
   assert.equal(isTransientEnvironmentError('HTTP 429 rate limit'), true)
   const ignored = evaluateTurnSignals({
@@ -452,6 +466,96 @@ test('signals.ts distills work steps, redacts secrets, detects loads, and evalua
     seenFingerprints: new Set(),
   })
   assert.equal(ignored, null)
+
+  for (const noiseSteps of [
+    [rgStep!, extractWorkStep({ toolName: 'mcp__demo__codemode', isError: false, input: {} }, catalogRoot)!],
+    [
+      extractWorkStep(
+        {
+          toolName: 'bash',
+          isError: true,
+          input: { command: 'grep -rn missing src' },
+          content: [{ type: 'text', text: 'exit 1' }],
+        },
+        catalogRoot,
+      )!,
+      extractWorkStep({ toolName: 'bash', isError: false, input: { command: 'pnpm check' } }, catalogRoot)!,
+    ],
+    [
+      extractWorkStep(
+        {
+          toolName: 'bash',
+          isError: true,
+          input: { command: 'git -C repo grep missing' },
+          content: [{ type: 'text', text: 'exit 1' }],
+        },
+        catalogRoot,
+      )!,
+      extractWorkStep({ toolName: 'bash', isError: false, input: { command: 'pnpm check' } }, catalogRoot)!,
+    ],
+    [
+      { tool: 'read', summary: 'read missing.ts', failed: true, error: 'not found' } as WorkStep,
+      { tool: 'bash', summary: 'pnpm check' } as WorkStep,
+    ],
+    [
+      { tool: 'bash', summary: 'pnpm test', failed: true, error: 'test failed' } as WorkStep,
+      { tool: 'read', summary: 'read package.json', readOnlyLookup: true } as WorkStep,
+    ],
+  ]) {
+    assert.equal(
+      evaluateTurnSignals({
+        steps: noiseSteps,
+        userCorrected: false,
+        loadedSkills: new Set(),
+        activeSlugs: new Set(),
+        seenFingerprints: new Set(),
+      }),
+      null,
+    )
+  }
+
+  // Real non-read-only tool failure -> recovery still produces a technique signal
+  const mcpRecovery = evaluateTurnSignals({
+    steps: [
+      extractWorkStep(
+        {
+          toolName: 'mcp__demo__interact',
+          isError: true,
+          input: {},
+          content: [{ type: 'text', text: 'element detached' }],
+        },
+        catalogRoot,
+      )!,
+      extractWorkStep({ toolName: 'codemode', isError: false, input: {} }, catalogRoot)!,
+    ],
+    userCorrected: false,
+    loadedSkills: new Set(),
+    activeSlugs: new Set(),
+    seenFingerprints: new Set(),
+  })
+  assert.equal(mcpRecovery?.kind, 'technique')
+  const bashRecovery = evaluateTurnSignals({
+    steps: [
+      extractWorkStep(
+        {
+          toolName: 'bash',
+          isError: true,
+          input: { command: 'node -e "process.exit(2)"' },
+          content: [{ type: 'text', text: 'exit 2' }],
+        },
+        catalogRoot,
+      )!,
+      extractWorkStep(
+        { toolName: 'bash', isError: false, input: { command: 'node -e "console.log(1)"' } },
+        catalogRoot,
+      )!,
+    ],
+    userCorrected: false,
+    loadedSkills: new Set(),
+    activeSlugs: new Set(),
+    seenFingerprints: new Set(),
+  })
+  assert.equal(bashRecovery?.kind, 'technique')
 
   // technique signal (create vs extend at cap)
   const tech = evaluateTurnSignals({
@@ -805,6 +909,33 @@ test('full SDK v2 flow: worktree primary, main creation + live prompt sync, load
     await collect(secondReview.reviewer)
     const published2 = await pilot({ action: 'publish', reviewer: secondReview.reviewer })
     assert.equal(published2.status, 'published')
+    assert.equal(statuses.get('mahiro-skills'), 'Skills · 2 active')
+
+    // 5b) Signal-backed review_main_revision dismisses signalId automatically on publish
+    await runCalls(
+      [
+        { name: 'bash', args: { command: 'node -e "console.error(\'stale check\'); process.exit(4)"' } },
+        { name: 'bash', args: { command: 'node -e "console.log(\'fixed check\')"' } },
+      ],
+      'Trigger revision signal turn',
+    )
+    assert.equal(statuses.get('mahiro-skills'), 'Skills · 2 active · 1 hint')
+    const revSignalId = (await pilot({ action: 'signals' })).pendingSignals[0].id as string
+    const revReview = await pilot({
+      action: 'review_main_revision',
+      slug: 'beta-rule',
+      expected: published2.revision,
+      rationale: 'Record recovery check inside beta rule.',
+      description: 'Second project rule.',
+      instructions: 'Always verify second rule cleanly and rerun fixed check on exit 4.',
+      operation: 'extend',
+      signalId: revSignalId,
+    })
+    await collect(revReview.reviewer)
+    const revPublished = await pilot({ action: 'publish', reviewer: revReview.reviewer })
+    assert.equal(revPublished.status, 'published')
+    assert.equal((await pilot({ action: 'signals' })).pendingSignals.length, 0)
+    assert.ok(readDismissedSignals(store).includes(revSignalId))
     assert.equal(statuses.get('mahiro-skills'), 'Skills · 2 active')
 
     // 6) Deprecate first skill -> verifier approves -> Main prompt removes mh-learned-alpha-rule immediately
