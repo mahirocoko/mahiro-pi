@@ -47,6 +47,7 @@
 
 - [Development and release](development.md) — scoped fast/focused checks, explicit heavy release tiers,
   disposable fixture ownership, whole-state budget and source artifacts.
+- [v0.21.1 source release record](releases/0.21.1.md) — show plain-text mahiro-skills status badges across both Pi TUI footer and T3 Code RPC, including 0-skill enabled repos.
 - [v0.21.0 source release record](releases/0.21.0.md) — plain-text RPC status labels on T3 Code, multi-skill worktree-aware skill learning, turn signals, load telemetry and profile-wide defaults.
 - [v0.20.0 source release record](releases/0.20.0.md) — PSS 46.1.1 and subagents 26.0.2 patches, profile-wide /mh-yolo and policy status badge, batched memory reads, cross-project episode backlog drain and hardened ABI2 recovery.
 - [v0.19.1 source release record](releases/0.19.1.md) — faster offline memory recovery without archive re-nesting, TTY progress reporting and faster reflection capacity checks.

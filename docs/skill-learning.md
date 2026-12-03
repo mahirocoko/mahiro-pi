@@ -52,11 +52,12 @@ run `mh_skill_learning` with `action: status`, or use `/mh-skills`:
   profile-wide defaults (`enabled` + default mode) directly from an authorized
   primary session.
 - In interactive Pi TUI (`tui`) and RPC (`rpc` / T3 Code) sessions with `hasUI`,
-  `mahiro-skills` publishes a compact plain-text status label: `Skills · on`,
-  `Skills · auto`, or `Skills · off` when 0 active skills and 0 hints exist,
-  and `Skill · <slug>`, `Skills · <N> active`, `Skills · <N> hint(s)`, trailing
-  `· <N> hint(s)` suffixes, or `Skill · reviewing` once signals or skills
-  exist (omitted for unenrolled projects, subagent children, and non-UI runs).
+  `mahiro-skills` publishes a compact plain-text status label: `Skill · reviewing`
+  whenever a verifier review is pending (including for a first skill), `Skill · <slug>`,
+  `Skills · <N> active`, or `Skills · <N> hint(s)` (with trailing `· <N> hint(s)`
+  suffixes) when signals or skills exist, and `Skills · on`, `Skills · auto`, or
+  `Skills · off` when no review, active skill, or hint exists (omitted for
+  unenrolled projects, subagent children, and non-UI runs).
 
 Before relying on unattended learning, check the existing PSS policy for the
 project:
