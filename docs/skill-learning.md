@@ -18,7 +18,9 @@ node skill-learning.mjs status /canonical/profile /canonical/project
 Use the exact root of one trusted Git project. Other worktrees and projects are
 not enrolled. `enable` writes the scope record only; it is not a readiness check.
 Open a new Main session in that root and run `mh_skill_learning` with
-`action: status`. Before relying on unattended learning, check the existing PSS
+`action: status` (or run `/mh-skills [status|json]` for read-only command inspection;
+in interactive Pi RPC threads with `hasUI`, `mahiro-skills` mirrors the active skill
+slug or pending verifier review status). Before relying on unattended learning, check the existing PSS
 policy for that project:
 
 - Main needs an effective `allow` for `mh_skill_learning`, native dispatch and

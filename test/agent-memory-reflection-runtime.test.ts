@@ -39,7 +39,10 @@ import { syntheticCompaction } from './helpers/compaction.ts'
 
 const registry = Symbol.for('@mahirocoko/pi-guards:healthy-nodes')
 
-function fixture(reopen?: { directory: string; sessionId: string }) {
+function fixture(
+  reopen?: { directory: string; sessionId: string },
+  runtimeOptions?: { openBrowser?: (url: string) => void; extraProjects?: readonly string[] },
+) {
   const directory = reopen?.directory ?? mkdtempSync(join(realpathSync(tmpdir()), 'memory-reflection-'))
   const primaryId = reopen?.sessionId ?? 'primary'
   const previous = { ...process.env }
@@ -64,13 +67,18 @@ function fixture(reopen?: { directory: string; sessionId: string }) {
   )
   const cwd = join(directory, 'project')
   mkdirSync(cwd, { recursive: true })
+  const extraProjects = (runtimeOptions?.extraProjects ?? []).map((id) => {
+    const extraCwd = join(directory, id)
+    mkdirSync(extraCwd, { recursive: true })
+    return { cwd: extraCwd, id }
+  })
   const root = join(directory, 'memory')
   const store = createMemoryStore(root)
   if (!reopen)
     store.initialize(
       {
         version: 1,
-        projects: [{ cwd, id: 'project' }],
+        projects: [{ cwd, id: 'project' }, ...extraProjects],
         coreBytes: 8192,
         indexBytes: 2048,
         fileBytes: 8192,
@@ -223,7 +231,7 @@ function fixture(reopen?: { directory: string; sessionId: string }) {
   const oldRegistry = globals[registry]
   const nodes = new Map([[primaryId, node]])
   globals[registry] = nodes
-  const runtime = createExperimentalMemoryRuntime(pi)
+  const runtime = createExperimentalMemoryRuntime(pi, runtimeOptions)
   const emit = async (name: string, event: unknown = {}, context = ctx) => {
     if (name === 'session_compact') {
       const compact = event as ReturnType<typeof syntheticCompaction>
@@ -821,7 +829,7 @@ test('foreground input after ABI2 prepare retires only the exact drained never-p
       return { id: entry.id, digest: entry.digest, stage: entry.stage }
     }
     assert.deepEqual(await pending(), { id: operation.id, digest: operation.digest, stage: 'prepared' })
-    await f.emit('input', { source: 'rpc', text: 'foreground interrupts prepared publication' })
+    await f.runtime.run('agent_memory_manage', { action: 'cancel' }, f.ctx)
     assert.equal(f.runtime.status().worker, false)
     assert.equal(f.binding(), undefined, 'foreground cancellation revokes the worker binding')
     release!()
@@ -889,7 +897,7 @@ test('foreground cancellation before prepare never creates or adopts an operatio
     t.mock.method(binding.value.engine, 'request', delayed)
     const finishing = f.finish('completed')
     await until(() => entered)
-    await f.emit('input', { source: 'rpc', text: 'foreground before prepare' })
+    await f.runtime.run('agent_memory_manage', { action: 'cancel' }, f.ctx)
     assert.equal(f.runtime.status().worker, false)
     release()
     await finishing
@@ -941,7 +949,7 @@ test('foreground cancellation loses the prepare reply but joins the actual durab
     const recordPath = join(f.root, '.views/.engine-v2/journal', `${operation!.id}.json`)
     const raw = readFileSync(recordPath, 'utf8')
     assert.equal(JSON.parse(raw).receipt.stage, 'prepared')
-    const foreground = f.emit('input', { source: 'rpc', text: 'foreground while response is in flight' })
+    const foreground = f.runtime.run('agent_memory_manage', { action: 'cancel' }, f.ctx)
     await until(() => !f.runtime.status().worker)
     assert.equal(f.binding(), undefined)
     assert.equal(readFileSync(recordPath, 'utf8'), raw, 'no retirement before actual operation join')
@@ -1051,7 +1059,7 @@ for (const boundary of ['authority', 'generation', 'record', 'other-controller']
       const finishing = f.finish('completed')
       await until(() => operation !== undefined)
       const recordPath = join(f.root, '.views/.engine-v2/journal', `${operation!.id}.json`)
-      await f.emit('input', { source: 'rpc', text: 'foreground boundary' })
+      await f.runtime.run('agent_memory_manage', { action: 'cancel' }, f.ctx)
       if (boundary === 'authority') f.revoke()
       if (boundary === 'generation') {
         const nodes = (globalThis as unknown as Record<symbol, Map<string, { generation: unknown }>>)[
@@ -1122,7 +1130,7 @@ test('foreground cancellation after publication admission does not use never-pub
     t.mock.method(engine, 'request', delayed)
     const finishing = f.finish('completed')
     await until(() => entered)
-    await f.emit('input', { source: 'rpc', text: 'foreground during publication' })
+    await f.runtime.run('agent_memory_manage', { action: 'cancel' }, f.ctx)
     assert.equal(f.runtime.status().worker, false)
     release()
     await finishing
@@ -1202,7 +1210,7 @@ for (const scenario of ['clean', 'revoked', 'explicit-first']) {
       const finishing = f.finish('completed')
       await until(() => paused)
       const owner = readFileSync(lock)
-      await f.emit('input', { source: 'rpc', text: 'continue foreground work' })
+      await f.runtime.run('agent_memory_manage', { action: 'cancel' }, f.ctx)
       if (scenario === 'revoked') f.revoke()
       const context = { current: () => true }
       const early = await other.request('status', {}, context)
@@ -1303,7 +1311,7 @@ test('foreground cancellation after the real commit retains publication evidence
       committed.reviewed,
       episodeIds(f.spawns[0]!.prompt).map((episode) => episode.id),
     )
-    await f.emit('input', { source: 'rpc', text: 'foreground after real commit' })
+    await f.runtime.run('agent_memory_manage', { action: 'cancel' }, f.ctx)
     assert.equal(f.runtime.status().worker, false)
     release()
     await finishing
@@ -1358,6 +1366,74 @@ test('ready writer completed after its 240-second deadline is not revived', asyn
     assert.equal(f.spawns.length, 1)
   } finally {
     t.mock.restoreAll()
+    await f.close()
+  }
+})
+
+test('rpc mode publishes mahiro-memory statusline, failure notices, and ABI2 Palace export while headless stays silent', async () => {
+  const opened: string[] = []
+  const f = fixture(undefined, {
+    openBrowser: (target) => opened.push(target),
+  })
+  const statuses = new Map<string, string | undefined>()
+  const notifications: Array<{ text: string; level?: string }> = []
+  let widgetCalls = 0
+  f.ctx.mode = 'rpc'
+  f.ctx.hasUI = true
+  ;(f.ctx as any).ui = {
+    setStatus(key: string, text?: string) {
+      if (text === undefined) statuses.delete(key)
+      else statuses.set(key, text)
+    },
+    notify(text: string, level?: string) {
+      notifications.push({ text, level })
+    },
+    setWidget() {
+      widgetCalls++
+    },
+  }
+  try {
+    await f.emit('session_start')
+    assert.equal(statuses.get('mahiro-memory'), '😴 0/25')
+    await f.turn('rpc-step', 3)
+    assert.equal(statuses.get('mahiro-memory'), '😴 3/25')
+
+    const viewer = await f.runtime.openPalaceViewer(f.ctx)
+    assert.equal(existsSync(viewer.filePath), true)
+    assert.deepEqual(opened, [viewer.filePath])
+    assert.equal(widgetCalls, 0)
+
+    await f.turn('rpc-threshold', 22)
+    assert.equal(f.spawns.length, 1)
+    assert.equal(statuses.get('mahiro-memory'), 'Mem · reflecting')
+
+    await f.finish('failed', false)
+    assert.equal(notifications.length, 1)
+    assert.equal(notifications[0]?.level, 'warning')
+    assert.match(notifications[0]?.text ?? '', /unsuccessfully|queued/)
+    assert.notEqual(statuses.get('mahiro-memory'), 'Mem · reflecting')
+
+    await f.runtime.startWriter(f.ctx, 'manual recovery')
+    assert.equal(statuses.get('mahiro-memory'), 'Mem · reflecting')
+    await f.finish('completed')
+    assert.equal(statuses.get('mahiro-memory'), '😴 0/25')
+
+    const seenStatuses = statuses.size
+    const seenNotices = notifications.length
+    for (const mode of ['json', 'print'] as const) {
+      f.ctx.mode = mode
+      await f.turn(`headless-${mode}`, 1)
+    }
+    f.ctx.mode = 'rpc'
+    f.ctx.hasUI = false
+    await f.turn('no-ui', 1)
+    assert.equal(statuses.size, seenStatuses)
+    assert.equal(notifications.length, seenNotices)
+
+    f.ctx.hasUI = true
+    await f.emit('session_shutdown')
+    assert.equal(statuses.has('mahiro-memory'), false)
+  } finally {
     await f.close()
   }
 })
@@ -2780,3 +2856,453 @@ test('failed automatic reflection backs off before relaunch while manual reflect
     await f.close()
   }
 })
+
+test('rpc mode publishes mahiro-memory statusline, failure notices, and ABI2 Palace export while headless stays silent', async () => {
+  const opened: string[] = []
+  const f = fixture(undefined, {
+    openBrowser: (target) => opened.push(target),
+  })
+  const statuses = new Map<string, string | undefined>()
+  const notifications: Array<{ text: string; level?: string }> = []
+  let widgetCalls = 0
+  f.ctx.mode = 'rpc'
+  f.ctx.hasUI = true
+  ;(f.ctx as any).ui = {
+    setStatus(key: string, text?: string) {
+      if (text === undefined) statuses.delete(key)
+      else statuses.set(key, text)
+    },
+    notify(text: string, level?: string) {
+      notifications.push({ text, level })
+    },
+    setWidget() {
+      widgetCalls++
+    },
+  }
+  try {
+    await f.emit('session_start')
+    assert.equal(statuses.get('mahiro-memory'), '😴 0/25')
+    await f.turn('rpc-step', 3)
+    assert.equal(statuses.get('mahiro-memory'), '😴 3/25')
+
+    const viewer = await f.runtime.openPalaceViewer(f.ctx)
+    assert.equal(existsSync(viewer.filePath), true)
+    assert.deepEqual(opened, [viewer.filePath])
+    assert.equal(widgetCalls, 0)
+
+    await f.turn('rpc-threshold', 22)
+    assert.equal(f.spawns.length, 1)
+    assert.equal(statuses.get('mahiro-memory'), 'Mem · reflecting')
+
+    await f.finish('failed', false)
+    assert.equal(notifications.length, 1)
+    assert.equal(notifications[0]?.level, 'warning')
+    assert.match(notifications[0]?.text ?? '', /unsuccessfully|queued/)
+    assert.notEqual(statuses.get('mahiro-memory'), 'Mem · reflecting')
+
+    await f.runtime.startWriter(f.ctx, 'manual recovery')
+    assert.equal(statuses.get('mahiro-memory'), 'Mem · reflecting')
+    await f.finish('completed')
+    assert.equal(statuses.get('mahiro-memory'), '😴 0/25')
+
+    const seenStatuses = statuses.size
+    const seenNotices = notifications.length
+    for (const mode of ['json', 'print'] as const) {
+      f.ctx.mode = mode
+      await f.turn(`headless-${mode}`, 1)
+    }
+    f.ctx.mode = 'rpc'
+    f.ctx.hasUI = false
+    await f.turn('no-ui', 1)
+    assert.equal(statuses.size, seenStatuses)
+    assert.equal(notifications.length, seenNotices)
+
+    f.ctx.hasUI = true
+    await f.emit('session_shutdown')
+    assert.equal(statuses.has('mahiro-memory'), false)
+  } finally {
+    await f.close()
+  }
+})
+
+test('ABI2 capacity trigger automatically drains largest mapped cross-project backlog without false warning', async () => {
+  const f = fixture(undefined, { extraProjects: ['other', 'smaller'] })
+  const statuses = new Map<string, string | undefined>()
+  const notifications: Array<{ text: string; level?: string }> = []
+  f.ctx.mode = 'rpc'
+  f.ctx.hasUI = true
+  ;(f.ctx as any).ui = {
+    setStatus(key: string, text?: string) {
+      if (text === undefined) statuses.delete(key)
+      else statuses.set(key, text)
+    },
+    notify(text: string, level?: string) {
+      notifications.push({ text, level })
+    },
+    setWidget() {},
+  }
+  try {
+    await f.emit('session_start')
+    const mk = (project: string, index: number): Episode => ({
+      id: digest(`cross-cap-${project}-${index}`),
+      project,
+      session: project === 'project' ? 'primary' : 'synthetic-session',
+      evidence: 'observed-native-unverified',
+      observedAt: `2026-01-01T00:${String(Math.floor(index / 60)).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}.000Z`,
+      entryHash: digest(`cross-cap-entry-${project}-${index}`),
+      input: { text: `Settled ${project} ${index}`, source: 'rpc' },
+      actions: [{ text: 'Verified outcome' }],
+      results: [],
+      outcome: 'completed',
+      assistantSteps: project === 'project' ? 1 : 0,
+    })
+    const currentEps = Array.from({ length: 4 }, (_, i) => mk('project', i))
+    const smallerEps = Array.from({ length: 192 }, (_, i) => mk('smaller', i))
+    const otherEps = Array.from({ length: 60 }, (_, i) => mk('other', i))
+    f.seedEpisodes([...currentEps, ...smallerEps, ...otherEps])
+
+    await f.turn('blocked-cross-project', 1)
+    assert.equal(
+      notifications.some((n) => /backlog is full/i.test(n.text)),
+      false,
+      JSON.stringify(notifications),
+    )
+    assert.equal(f.spawns.length, 1)
+    const spawnedPayload = JSON.parse(f.spawns[0]!.prompt) as { project: string; episodes: Episode[] }
+    assert.equal(spawnedPayload.project, 'smaller')
+    assert.equal(spawnedPayload.episodes.length, 32)
+    assert.deepEqual(
+      spawnedPayload.episodes.map((ep) => ep.id),
+      smallerEps.slice(0, 32).map((ep) => ep.id),
+    )
+
+    await f.finish('completed')
+    const remainingFiles = readdirSync(join(f.root, '.episodes')).filter((name) => name.endsWith('.json'))
+    assert.equal(remainingFiles.length, 224)
+    assert.deepEqual(
+      f.store.snapshot().reviewed.slice().sort(),
+      smallerEps
+        .slice(0, 32)
+        .map((ep) => ep.id)
+        .sort(),
+    )
+
+    await f.turn('admitted-after-cross-drain', 3)
+    const filesAfterTurn = readdirSync(join(f.root, '.episodes')).filter((name) => name.endsWith('.json'))
+    assert.equal(filesAfterTurn.length, 225)
+    assert.equal(statuses.get('mahiro-memory'), '😴 7/25')
+  } finally {
+    await f.close()
+  }
+})
+
+test('ABI2 capacity still emits episode-capacity notice when compaction-event prevents automatic capacity drain', async () => {
+  const f = fixture()
+  const notifications: Array<{ text: string; level?: string }> = []
+  f.ctx.mode = 'rpc'
+  f.ctx.hasUI = true
+  ;(f.ctx as any).ui = {
+    setStatus() {},
+    notify(text: string, level?: string) {
+      notifications.push({ text, level })
+    },
+    setWidget() {},
+  }
+  try {
+    await f.emit('session_start')
+    await selectReflection(f, 'compaction-event', 25, true)
+    const seeded: Episode[] = Array.from({ length: 256 }, (_, index) => ({
+      id: digest(`cap-notice-${index}`),
+      project: 'project',
+      session: 'synthetic-session',
+      evidence: 'observed-native-unverified',
+      observedAt: `2026-01-01T00:${String(Math.floor(index / 60)).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}.000Z`,
+      entryHash: digest(`cap-notice-entry-${index}`),
+      input: { text: `Settled note ${index}`, source: 'rpc' },
+      actions: [{ text: 'Verified outcome' }],
+      results: [],
+      outcome: 'completed',
+    }))
+    f.seedEpisodes(seeded)
+    await f.turn('blocked-notice', 1)
+    assert.equal(f.spawns.length, 0)
+    assert.equal(
+      notifications.some((n) =>
+        /Managed memory episode backlog is full \(256 unreviewed records\)/.test(n.text),
+      ),
+      true,
+      JSON.stringify(notifications),
+    )
+  } finally {
+    await f.close()
+  }
+})
+
+test('ordinary input and before_agent_start preserve an integrating commit while still cancelling a running writer', async (t) => {
+  const f = fixture()
+  let release = () => {}
+  try {
+    await f.emit('session_start')
+    await f.turn('cancel running writer', 25)
+    assert.equal(f.spawns.length, 1)
+    await f.emit('input', { source: 'rpc', text: 'interrupt running writer' })
+    assert.equal(f.runtime.status().worker, false)
+    await f.runtime.drain()
+
+    await f.turn('complete integrating writer', 25)
+    assert.equal(f.spawns.length, 2)
+    const execute = await f.child()
+    await execute('agent_memory_edit', {
+      path: 'global/integrating-note.md',
+      expectedHash: null,
+      text: '---\nname: Integrating Note\ndescription: Survives ordinary foreground input.\n---\n# Integrating Note\n- Survives input.\n',
+    })
+    await execute('agent_memory_commit', { revision: f.binding()!.value.base })
+
+    const engine = f.binding()!.value.engine
+    const request = engine.request.bind(engine)
+    let claimed = false
+    let paused = false
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    t.mock.method(engine, 'request', async (method: any, input: any, context: any) => {
+      const result = await request(method, input, context)
+      if (method === 'claim') claimed = true
+      if (method === 'fence' && claimed && !paused) {
+        paused = true
+        await gate
+      }
+      return result
+    })
+
+    const finishing = f.finish('completed')
+    await until(() => paused)
+    await f.emit('input', { source: 'rpc', text: 'ordinary foreground during integrate' })
+    await f.emit('before_agent_start', { systemPrompt: 'Base' })
+    release()
+    await finishing
+
+    assert.equal(existsSync(join(f.root, '.lock')), false)
+    assert.equal(existsSync(join(f.root, 'global/integrating-note.md')), true)
+    const status = (await f.runtime.run('agent_memory_manage', { action: 'status' }, f.ctx)) as any
+    assert.deepEqual(status.pendingOperations, [])
+  } finally {
+    release()
+    t.mock.restoreAll()
+    await f.close()
+  }
+})
+
+for (const event of ['session_shutdown', 'session_before_switch'] as const) {
+  for (const revoked of [false, true]) {
+    test(`${event} during claimed pre-staging (revoked=${revoked}) settles or retains safely`, async (t) => {
+      const f = fixture()
+      const other = new MemoryEngineController(f.root)
+      let release = () => {}
+      try {
+        await f.emit('session_start')
+        await f.turn(`${event} ${revoked}`, 25)
+        const engine = f.binding()!.value.engine
+        const before = f.store.snapshot()
+        const request = engine.request.bind(engine)
+        let operation: Plan | undefined
+        let claimed = false
+        let paused = false
+        const gate = new Promise<void>((resolve) => {
+          release = resolve
+        })
+        t.mock.method(engine, 'request', async (method: any, input: any, context: any) => {
+          const result = await request(method, input, context)
+          if (method === 'prepare' && 'plan' in result) operation = result.plan
+          if (method === 'claim') claimed = true
+          if (method === 'fence' && claimed && !paused) {
+            paused = true
+            await gate
+          }
+          return result
+        })
+
+        const finishing = f.finish('completed')
+        await until(() => paused)
+        if (revoked) f.revoke()
+        let retiredDone = false
+        const teardown = f.emit(event).then(() => {
+          retiredDone = true
+        })
+        await yieldTurn()
+        assert.equal(retiredDone, false, 'graceful teardown waits for in-flight integration settle')
+        release()
+        await teardown
+        await finishing
+
+        const status = await other.request('status', {}, { current: () => true })
+        if (!revoked) {
+          assert.equal(existsSync(join(f.root, '.lock')), false)
+          assert.equal(
+            status.pendingOperations.some((entry) => entry.id === operation!.id),
+            false,
+          )
+          const journal = JSON.parse(
+            readFileSync(join(f.root, '.views/.engine-v2/journal', `${operation!.id}.json`), 'utf8'),
+          )
+          assert.equal(journal.receipt.stage, 'not_committed_dirty')
+          assert.deepEqual(f.store.snapshot(), before)
+        } else {
+          assert.equal(existsSync(join(f.root, '.lock')), true)
+          assert.equal(
+            status.pendingOperations.some((entry) => entry.id === operation!.id),
+            true,
+          )
+        }
+      } finally {
+        release()
+        t.mock.restoreAll()
+        await other.close()
+        await f.close()
+      }
+    })
+  }
+}
+
+test('explicit primary remember awaits an integrating writer commit and publishes on the updated HEAD', async (t) => {
+  const f = fixture()
+  let release = () => {}
+  try {
+    await f.emit('session_start')
+    await f.turn('writer before remember', 25)
+    const execute = await f.child()
+    await execute('agent_memory_edit', {
+      path: 'global/from-writer.md',
+      expectedHash: null,
+      text: '---\nname: From Writer\ndescription: Committed before remember runs.\n---\n# From Writer\n',
+    })
+    await execute('agent_memory_commit', { revision: f.binding()!.value.base })
+
+    const engine = f.binding()!.value.engine
+    const request = engine.request.bind(engine)
+    let paused = false
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    t.mock.method(engine, 'request', async (method: any, input: any, context: any) => {
+      const result = await request(method, input, context)
+      if (method === 'journal' && input.receipt?.stage === 'head_observed' && !paused) {
+        paused = true
+        await gate
+      }
+      return result
+    })
+
+    const finishing = f.finish('completed')
+    await until(() => paused)
+    let rememberSettled = false
+    const remembered = f.runtime
+      .run('agent_memory_manage', { action: 'remember', text: 'Sequential follow-up note.' }, f.ctx)
+      .then((res) => {
+        rememberSettled = true
+        return res
+      })
+    await yieldTurn()
+    assert.equal(rememberSettled, false, 'remember awaits in-flight integrating commit')
+
+    release()
+    await finishing
+    const res = (await remembered) as { remembered?: boolean }
+    assert.equal(res.remembered, true)
+    assert.equal(existsSync(join(f.root, '.lock')), false)
+    assert.equal(existsSync(join(f.root, 'global/from-writer.md')), true)
+    assert.equal(existsSync(join(f.root, 'system/human/notes.md')), true)
+  } finally {
+    release()
+    t.mock.restoreAll()
+    await f.close()
+  }
+})
+
+for (const mode of ['remember', 'edit-commit'] as const) {
+  for (const revoked of [false, true]) {
+    test(`foreground primary ${mode} aborted pre-staging (revoked=${revoked}) settles or retains safely`, async (t) => {
+      const f = fixture()
+      const other = new MemoryEngineController(f.root)
+      try {
+        await f.emit('session_start')
+        const abort = new AbortController()
+        let claimed = false
+        let aborted = false
+        let operationId: string | undefined
+        const origRequest = MemoryEngineController.prototype.request
+        t.mock.method(
+          MemoryEngineController.prototype,
+          'request',
+          async function (this: MemoryEngineController, method: any, input: any, context: any) {
+            if (claimed && !aborted && method === 'fence') {
+              aborted = true
+              abort.abort()
+              if (revoked) f.revoke()
+            }
+            const res = await origRequest.call(this, method, input, context)
+            if (method === 'claim') {
+              claimed = true
+              operationId = input.plan
+            }
+            return res
+          },
+        )
+
+        const call =
+          mode === 'remember'
+            ? f.runtime.run(
+                'agent_memory_manage',
+                { action: 'remember', text: 'Aborted remember note.' },
+                f.ctx,
+                abort.signal,
+              )
+            : f.runtime.run(
+                'agent_memory_edit',
+                {
+                  path: 'global/aborted-edit.md',
+                  expectedHash: null,
+                  text: '---\nname: Aborted Edit\ndescription: Aborted before staging.\n---\n# Aborted\n',
+                  commit: true,
+                },
+                f.ctx,
+                abort.signal,
+              )
+        await assert.rejects(call)
+        t.mock.restoreAll()
+        assert.equal(aborted, true)
+        assert.ok(operationId)
+
+        const status = await other.request('status', {}, { current: () => true })
+        if (!revoked) {
+          assert.equal(existsSync(join(f.root, '.lock')), false)
+          assert.equal(
+            status.pendingOperations.some((entry) => entry.id === operationId),
+            false,
+          )
+          const journal = JSON.parse(
+            readFileSync(join(f.root, '.views/.engine-v2/journal', `${operationId}.json`), 'utf8'),
+          )
+          assert.equal(journal.receipt.stage, 'not_committed_dirty')
+          const followUp = (await f.runtime.run(
+            'agent_memory_manage',
+            { action: 'remember', text: 'Recovered follow-up note.' },
+            f.ctx,
+          )) as { remembered?: boolean }
+          assert.equal(followUp.remembered, true)
+        } else {
+          assert.equal(existsSync(join(f.root, '.lock')), true)
+          assert.equal(
+            status.pendingOperations.some((entry) => entry.id === operationId),
+            true,
+          )
+        }
+      } finally {
+        t.mock.restoreAll()
+        await other.close()
+        await f.close()
+      }
+    })
+  }
+}

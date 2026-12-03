@@ -6,6 +6,7 @@ import type { ExtensionAPI, ExtensionContext, ToolInfo } from '@earendil-works/p
 import { Type } from 'typebox'
 import { resolveAgentDir } from '../setup.ts'
 import type { KernelRegistry } from '../kernel/types.ts'
+import { registerStandaloneRpcCommand, registerWorkflowCommand } from '../workflow-hub.ts'
 import {
   changeSkill,
   describeSkills,
@@ -18,6 +19,7 @@ import {
 } from './store.ts'
 
 const name = 'mh_skill_learning'
+const RPC_SKILLS_STATUS = 'mahiro-skills'
 const sourceLimit = 32
 const text = (value: string) => ({ content: [{ type: 'text' as const, text: value }], details: undefined })
 const real = (path: string) => {
@@ -179,7 +181,48 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
     if (id) sources.delete(id)
     if (id && pending?.reviewer === id) pending = undefined
   })
-  pi.on('session_shutdown', forget)
+  pi.on('session_shutdown', (_event, ctx) => {
+    forget()
+    if (ctx.mode === 'rpc' && ctx.hasUI && typeof ctx.ui?.setStatus === 'function')
+      ctx.ui.setStatus(RPC_SKILLS_STATUS, undefined)
+  })
+  const readSkillState = (ctx: ExtensionContext) => {
+    if (!primary(ctx)) throw Error('Learned Skills unavailable: enrolled primary project required.')
+    if (!admitted(ctx, name) || !pathPermitted(ctx, join(root, 'catalog.json'), false))
+      throw Error('Learned Skills catalogue access is not authorized.')
+    const active = describeSkills(root, undefined, (_slug, path) => pathPermitted(ctx, path, false)).map(
+      ({ path: _path, ...skill }) => skill,
+    )
+    return { active, pending: pending?.reviewer ?? null }
+  }
+  const formatSkillSummary = (state: ReturnType<typeof readSkillState>) => {
+    if (!state.active.length) {
+      return state.pending
+        ? `Learned Skills · none active (pending verifier review: ${state.pending})`
+        : 'Learned Skills · none active in this enrolled project.'
+    }
+    return [
+      ...state.active.map(
+        (skill) =>
+          `Learned Skill · ${skill.slug} (rev ${skill.ref.slice(0, 12)}) · roles: ${skill.roles.join(', ')}\n  ${skill.description}`,
+      ),
+      ...(state.pending ? [`Pending verifier review: ${state.pending}`] : []),
+    ].join('\n')
+  }
+  const refreshRpcStatus = (ctx: ExtensionContext) => {
+    if (ctx.mode !== 'rpc' || !ctx.hasUI || typeof ctx.ui?.setStatus !== 'function') return
+    try {
+      const state = readSkillState(ctx)
+      const label = state.pending
+        ? 'Skill · reviewing'
+        : state.active[0]
+          ? `Skill · ${state.active[0].slug}`
+          : undefined
+      ctx.ui.setStatus(RPC_SKILLS_STATUS, label)
+    } catch {
+      ctx.ui.setStatus(RPC_SKILLS_STATUS, undefined)
+    }
+  }
   pi.on('tool_result', (event, ctx) => {
     if (
       event.isError ||
@@ -231,12 +274,50 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
   })
 
   let registered = false
+  if (typeof pi.registerCommand === 'function') {
+    const skillsCommand = {
+      description: 'Inspect active project learned skill and pending review status: /mh-skills [status|json]',
+      handler: async (args: string, ctx: ExtensionContext) => {
+        const subcommand = args.trim() || 'status'
+        if (subcommand !== 'status' && subcommand !== 'json') {
+          ctx.ui.notify('Usage: /mh-skills [status|json]', 'warning')
+          return
+        }
+        try {
+          const state = readSkillState(ctx)
+          refreshRpcStatus(ctx)
+          ctx.ui.notify(
+            subcommand === 'json' ? JSON.stringify(state, null, 2) : formatSkillSummary(state),
+            'info',
+          )
+        } catch (error) {
+          ctx.ui.notify(error instanceof Error ? error.message : 'Learned Skills unavailable.', 'warning')
+        }
+      },
+    }
+    registerWorkflowCommand(pi, 'mh-skills', skillsCommand, {
+      open: (ctx) => skillsCommand.handler('status', ctx),
+      summarize: (ctx) => {
+        if (!primary(ctx)) return 'Not enrolled in this project.'
+        return formatSkillSummary(readSkillState(ctx))
+      },
+    })
+    registerStandaloneRpcCommand(
+      pi,
+      (line) => {
+        const match = /^\/mh-skills(?:[ \t]+(status|json))?$/.exec(line)
+        return match ? (match[1] ?? 'status') : undefined
+      },
+      skillsCommand.handler,
+    )
+  }
   pi.on('resources_discover', (_event, ctx) => {
     try {
       if (primary(ctx) && admitted(ctx, name) && !registered) {
         registerTool()
         registered = true
       }
+      refreshRpcStatus(ctx)
       const selected = learned(ctx)
       if (selected.length) return { skillPaths: selected.map((skill) => skill.path) }
     } catch {
@@ -278,11 +359,7 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
             return text('Project skill catalogue is not authorized.')
           const selected = () =>
             describeSkills(root, undefined, (_name, path) => pathPermitted(ctx, path, false))
-          if (input.action === 'status')
-            return reply({
-              active: selected().map(({ path: _path, ...skill }) => skill),
-              pending: pending?.reviewer ?? null,
-            })
+          if (input.action === 'status') return reply(readSkillState(ctx))
           if (input.action !== 'publish') {
             if (reviewBusy || pending)
               return text('One candidate is already in review. Collect and resolve it first.')
@@ -370,6 +447,7 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
               )
                 return text('Review dispatch not verified. Inspect native Subagents; do not blindly retry.')
               pending = { service, reviewer: id, reviewKey, draft }
+              refreshRpcStatus(ctx)
               return reply({ reviewer: id, status: 'reviewing' })
             } finally {
               reviewBusy = false
@@ -397,11 +475,13 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
                 Buffer.byteLength(terminal.result) > 8192))
           ) {
             pending = undefined
+            refreshRpcStatus(ctx)
             return reply({ status: 'rejected', activeChanged: false })
           }
           if (terminal.status !== 'completed' || sources.get(job.reviewer)?.startedAt === undefined)
             return text('Collect the completed native verifier result first.')
           pending = undefined
+          refreshRpcStatus(ctx)
           const verification = report(ctx, job.reviewer, 'verifier').trim()
           if (verification !== `APPROVE ${job.reviewKey}`)
             return reply({ status: 'rejected', activeChanged: false })
@@ -416,7 +496,7 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
             )
               return text('Main session or active revision changed; read status.')
           }
-          return reply({
+          const outcome = {
             status: 'reason' in job.draft ? 'rolled-back' : 'published',
             ...changeSkill(
               root,
@@ -430,7 +510,9 @@ export async function registerSkillPilot(pi: ExtensionAPI, getKernel: () => Kern
                 !signal?.aborted &&
                 paths.every((path) => pathPermitted(ctx, path, operation === 'write')),
             ),
-          })
+          }
+          refreshRpcStatus(ctx)
+          return reply(outcome)
         } catch (error) {
           return text(
             error instanceof Error && !('code' in error)

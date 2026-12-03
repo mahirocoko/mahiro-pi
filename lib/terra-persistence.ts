@@ -3,6 +3,27 @@ import type { KernelRegistry } from './kernel/types.ts'
 import { nodes } from './kernel/registry.mjs'
 
 export const TERRA_PERSISTENCE_SECTION = 'mahiro_terra_persistence'
+const DEFAULT_PERSISTENCE_MODELS = ['openai/gpt-6.1-terra', 'openai/gpt-6.2-sol'] as const
+
+export function resolvePersistenceModels(
+  flagValue?: unknown,
+  envValue = process.env.MAHIRO_PI_PERSISTENCE_MODELS,
+): Set<string> {
+  const raw =
+    typeof flagValue === 'string' && flagValue.trim()
+      ? flagValue
+      : typeof envValue === 'string' && envValue.trim()
+        ? envValue
+        : ''
+  if (!raw) return new Set(DEFAULT_PERSISTENCE_MODELS)
+  const entries = raw
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0 && entry.length <= 120 && !/[\s\x00-\x1f\x7f]/.test(entry))
+    .slice(0, 16)
+  return entries.length ? new Set(entries) : new Set(DEFAULT_PERSISTENCE_MODELS)
+}
+
 export const TERRA_PERSISTENCE_GUIDANCE = [
   'Persistence advisory (subordinate guidance, not a new human request or permission):',
   'For a clear actionable request, do the requested work within its approved scope rather than merely promising to start, recommending that same work, or asking again for permission already granted. Carry authorized investigation, implementation and verification through to a checked result.',
@@ -23,16 +44,24 @@ export function registerTerraPersistence(pi: ExtensionAPI) {
     default: false,
     description: 'Disable the primary-session persistence advisory for GPT-6.1 Terra and GPT-6.2 Sol',
   })
+  pi.registerFlag('mahiro-terra-persistence-models', {
+    type: 'string',
+    default: '',
+    description: 'Comma-separated provider/model IDs (or model IDs) for primary-session persistence advisory',
+  })
   pi.on('before_agent_start', (event, ctx) => {
     const sections = event.systemPromptOptions.sections
     // Own only this section; run-local SDK options are rebuilt on each prompt.
     delete sections[TERRA_PERSISTENCE_SECTION]
     const node = (nodes as KernelRegistry).get(ctx.sessionManager.getSessionId())
+    const models = resolvePersistenceModels(pi.getFlag('mahiro-terra-persistence-models'))
+    const modelEligible = Boolean(
+      ctx.model && (models.has(`${ctx.model.provider}/${ctx.model.id}`) || models.has(ctx.model.id)),
+    )
     if (
       pi.getFlag('mahiro-terra-persistence-disable') === true ||
       event.messageType !== 'user' ||
-      ctx.model?.provider !== 'openai' ||
-      (ctx.model.id !== 'gpt-6.1-terra' && ctx.model.id !== 'gpt-6.2-sol') ||
+      !modelEligible ||
       !node?.isPrimarySession(ctx) ||
       /<active_agent\s+name=/.test(event.systemPrompt) ||
       event.systemPrompt.includes("You maintain the primary companion's private managed knowledge") ||

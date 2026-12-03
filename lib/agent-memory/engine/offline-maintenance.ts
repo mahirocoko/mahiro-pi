@@ -427,6 +427,16 @@ function operationStage(outcome: Plan['outcome'], retained?: Plan['retainedCommi
     return retained?.kind === 'head-observed-lock-owner' ? 'head_observed' : 'reconciled_committed'
   return outcome
 }
+function expectedRecordOwner(
+  outcome: Plan['outcome'],
+  owner: LockOwner | null,
+  sequence: number,
+  retainedCommittedOwner?: Plan['retainedCommittedOwner'],
+): LockOwner | null {
+  if (retainedCommittedOwner && outcome !== 'retained-committed') return null
+  if (outcome === 'locked-prepared') return sequence === 1 ? owner : null
+  return owner
+}
 function proposalMatches(raw: string, record: ReturnType<typeof parseOperation>, standalone: boolean) {
   const proposal = parseDraft(raw)
   // Match the engine outcome's committed normalization, never rewrite persisted evidence.
@@ -722,11 +732,7 @@ async function reviewEvidence(
       if (
         (!retainedCommittedOwner && owner !== null && record.immutable.plan.digest !== owner.digest) ||
         JSON.stringify(record.owner) !==
-          JSON.stringify(
-            (retainedCommittedOwner && outcome !== 'retained-committed') || outcome === 'locked-prepared'
-              ? null
-              : owner,
-          ) ||
+          JSON.stringify(expectedRecordOwner(outcome, owner, record.sequence, retainedCommittedOwner)) ||
         (!ownerlessUnknown && outcome !== 'retained-committed' && record.immutable.plan.current !== head) ||
         record.receipt.stage !== operationStage(outcome, retainedCommittedOwner)
       )
@@ -758,8 +764,6 @@ async function reviewEvidence(
   phase('recovery-artifacts')
   const prepared =
     outcome === 'prepared' || outcome === 'locked-prepared' || outcome === 'retained-committed-prepared'
-  if (outcome === 'locked-prepared' && records.length !== 1)
-    throw Error('Offline locked prepared recovery refuses additional journal entries')
   if (prepared && journalEntries.some((e) => e.path.endsWith('.cas')))
     throw Error('Offline prepared recovery refuses any CAS evidence')
   const relevantIds =
@@ -794,7 +798,7 @@ async function reviewEvidence(
   if (
     unrelatedStaging.some(
       (e) =>
-        (!retainedCommittedOwner && outcome !== 'unknown') ||
+        (!retainedCommittedOwner && outcome !== 'unknown' && outcome !== 'locked-prepared') ||
         e.kind !== 'directory' ||
         dirname(e.path) !== '.views/.engine-v2/staging' ||
         !uuidPattern.test(relative('.views/.engine-v2/staging', e.path)) ||
@@ -830,7 +834,13 @@ async function reviewEvidence(
       throw Error('Offline ownerless prepared recovery refuses native orphan evidence')
     if (
       status.length !== 0 ||
-      operationRecord.sequence !== 0 ||
+      (outcome === 'locked-prepared'
+        ? !(
+            (operationRecord.sequence === 0 && operationRecord.owner === null) ||
+            (operationRecord.sequence === 1 &&
+              JSON.stringify(operationRecord.owner) === JSON.stringify(owner))
+          )
+        : operationRecord.sequence !== 0) ||
       JSON.stringify(operationRecord.receipt) !== JSON.stringify({ stage: 'prepared' }) ||
       operationRecord.immutable.plan.configHash !== configSemantic ||
       operationRecord.immutable.plan.ledgerHash !==
@@ -1158,9 +1168,7 @@ async function verifyArchive(plan: Plan, work: string, context: OperationContext
     record.immutable.plan.id !== operation.id ||
     JSON.stringify(record.owner) !==
       JSON.stringify(
-        (plan.retainedCommittedOwner && !standalone) || plan.outcome === 'locked-prepared'
-          ? null
-          : plan.owner,
+        expectedRecordOwner(plan.outcome, plan.owner, record.sequence, plan.retainedCommittedOwner),
       ) ||
     record.receipt.stage !== operationStage(plan.outcome, plan.retainedCommittedOwner) ||
     (!standalone &&
@@ -1611,7 +1619,9 @@ async function loadTransaction(root: string, context: OperationContext, progress
     (plan.outcome === 'prepared' &&
       (plan.operation.sequence !== 0 || plan.worktree.length !== 0 || plan.moves.length !== 1)) ||
     (plan.outcome === 'locked-prepared' &&
-      (plan.operation.sequence !== 0 || plan.worktree.length !== 0 || plan.moves.length !== 2)) ||
+      ((plan.operation.sequence !== 0 && plan.operation.sequence !== 1) ||
+        plan.worktree.length !== 0 ||
+        plan.moves.length !== 2)) ||
     (plan.owner !== null &&
     (plan.outcome === 'unknown' ||
       plan.outcome === 'locked-prepared' ||

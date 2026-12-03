@@ -186,7 +186,10 @@ export interface Operations {
   offlineCertify: { input: { revision: string }; output: { revision: string } }
   episodes: { input: { project: string }; output: Episode[] }
   selectEpisodes: { input: { project: string; ids: string[] }; output: Episode[] }
-  episodeBacklog: { input: { project: string; limit: number; session?: string }; output: { ids: string[] } }
+  episodeBacklog: {
+    input: { project: string; limit: number; session?: string; fallbackAnyProject?: boolean }
+    output: { ids: string[]; project?: string }
+  }
   episodeCredit: { input: { project: string; session: string }; output: { steps: number } }
   observe: { input: { episode: Episode }; output: { recorded: true } }
   manage: {
@@ -375,7 +378,7 @@ export function validateInput(method: Method, input: unknown) {
     offlineCertify: ['revision'],
     episodes: ['project'],
     selectEpisodes: ['project', 'ids'],
-    episodeBacklog: ['project', 'limit', 'session'],
+    episodeBacklog: ['project', 'limit', 'session', 'fallbackAnyProject'],
     episodeCredit: ['project', 'session'],
     observe: ['episode'],
     manage: ['action', 'project', 'revision', 'paths', 'sources', 'target', 'section', 'offset', 'limit'],
@@ -522,7 +525,9 @@ export function validateInput(method: Method, input: unknown) {
       !Number.isSafeInteger(input.limit) ||
       (input.limit as number) < 1 ||
       (input.limit as number) > reflectionBacklogLimit ||
-      (input.session !== undefined && !validId(input.session))
+      (input.session !== undefined && !validId(input.session)) ||
+      (input.fallbackAnyProject !== undefined && typeof input.fallbackAnyProject !== 'boolean') ||
+      (input.fallbackAnyProject === true && input.session !== undefined)
     )
       throw Error('Invalid episode backlog')
   }

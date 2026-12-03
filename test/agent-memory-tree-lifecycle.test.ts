@@ -1413,7 +1413,10 @@ test('ABI2 Palace exports every authorized committed file and full Markdown/Raw 
     assert.match(readFileSync(replacement.filePath, 'utf8'), /ROUND_TWO_CORE/)
     assert.notEqual(readFileSync(opened.filePath, 'utf8'), html)
     const nonTui = { ...(f.ctx as unknown as Record<string, unknown>), mode: 'print', hasUI: false }
-    await assert.rejects(f.runtime.openPalaceViewer(nonTui as unknown as ExtensionContext), /TUI/)
+    await assert.rejects(
+      f.runtime.openPalaceViewer(nonTui as unknown as ExtensionContext),
+      /Interactive Palace viewer required/,
+    )
   } finally {
     await f.close()
   }
@@ -1458,10 +1461,7 @@ test('ABI2 Palace opener failures do not revoke published snapshot', async () =>
 
 test('Palace guarded publication renames synchronously and rechecks state before browser opening', () => {
   const io = readFileSync(new URL('../lib/agent-memory/engine/io.ts', import.meta.url), 'utf8')
-  const runtime = readFileSync(
-    new URL('../lib/agent-memory/experimental-runtime.ts', import.meta.url),
-    'utf8',
-  )
+  const runtime = readFileSync(new URL('../lib/agent-memory/experimental-palace.ts', import.meta.url), 'utf8')
   assert.match(
     io,
     /if \(canPublish\) \{\s*if \(!canPublish\(\)\) throw Error\('Private publication cancelled'\)\s*renameSync\(temp, path\)/,

@@ -588,7 +588,7 @@ export function validateReply(method: Method, inputValue: unknown, value: unknow
       return
     }
     case 'episodeBacklog': {
-      const page = shape(value, ['ids'])
+      const page = shape(value, ['ids', 'project'], ['ids'])
       const limit = input.limit
       ensure(
         typeof limit === 'number' &&
@@ -596,7 +596,11 @@ export function validateReply(method: Method, inputValue: unknown, value: unknow
           limit >= 1 &&
           limit <= reflectionBacklogLimit &&
           Array.isArray(page.ids) &&
-          page.ids.length <= limit,
+          page.ids.length <= limit &&
+          (page.project === undefined ||
+            (input.fallbackAnyProject === true &&
+              typeof page.project === 'string' &&
+              idPattern.test(page.project))),
       )
       const seen = new Set<string>()
       for (const id of page.ids) {

@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 import { ACTIVITY_FRAME_MS, ACTIVITY_FRAMES } from '../lib/activity.ts'
-import { registerWorkflowCommand, selectHubMenu } from '../lib/workflow-hub.ts'
+import { registerStandaloneRpcCommand, registerWorkflowCommand, selectHubMenu } from '../lib/workflow-hub.ts'
 import { registerWorkflowAttention, workflowAttention } from '../lib/workflow-attention.ts'
 import { registerWorkflowPresentation, workflowRenderers } from '../lib/workflow-ui.ts'
 import { memoryTools, type RuntimeConfig } from '../lib/agent-memory/runtime.ts'
@@ -8,6 +8,67 @@ import { createAgentMemoryRouter } from '../lib/agent-memory/runtime-router.ts'
 import { memoryReadSchema } from '../lib/agent-memory/retrieval.ts'
 import { publicMemoryError } from '../lib/agent-memory/reasons.ts'
 import { reportOfflineResetFailure } from '../lib/agent-memory/offline-bootstrap.ts'
+
+export function formatMemorySummary(diag: Record<string, unknown>): string {
+  const readiness = typeof diag.readiness === 'string' ? diag.readiness : 'Unavailable'
+  const storage = typeof diag.storage === 'string' ? diag.storage : undefined
+  const engineObj =
+    diag.engine && typeof diag.engine === 'object'
+      ? (diag.engine as { abi?: unknown; mode?: unknown })
+      : undefined
+  const abiNum =
+    typeof diag.engineABI === 'number'
+      ? diag.engineABI
+      : typeof engineObj?.abi === 'number'
+        ? engineObj.abi
+        : undefined
+  const isLegacyAbi1 = abiNum === 1 || engineObj?.mode === 'legacy' || diag.deprecated === true
+  const abi = abiNum !== undefined ? `ABI${abiNum}` : 'engine'
+  const project = typeof diag.project === 'string' ? diag.project : 'unmapped'
+  const causes = Array.isArray(diag.causes) ? (diag.causes as Array<{ cause?: unknown }>) : []
+  const blocker = typeof diag.publicationBlocker === 'string' ? diag.publicationBlocker : undefined
+  const savedProposal =
+    typeof diag.savedProposal === 'string' && diag.savedProposal ? diag.savedProposal : undefined
+  const header =
+    storage === 'authorized'
+      ? `Managed Memory · ${readiness} · ${abi} (${project})`
+      : `Managed Memory · ${readiness}${causes.length ? ` (${String(causes[0]?.cause ?? 'unavailable')})` : ''}`
+  if (storage !== 'authorized') {
+    return [
+      header,
+      ...(isLegacyAbi1 ? ['Warning: ABI1 (legacy) is deprecated and frozen; migrate to ABI2.'] : []),
+      'Run /mh-memory status for JSON details or /mh-memory init to set up.',
+    ].join('\n')
+  }
+  const auto = diag.automatic === true
+  const trigger =
+    typeof diag.reflectionTrigger === 'string' ? diag.reflectionTrigger : auto ? 'step-count' : 'off'
+  const stepCount = typeof diag.reflectionStepCount === 'number' ? diag.reflectionStepCount : 25
+  const worker = typeof diag.worker === 'string' ? diag.worker : 'idle'
+  const views = typeof diag.views === 'number' ? diag.views : undefined
+  const episodes = typeof diag.episodes === 'number' ? diag.episodes : undefined
+  const details = [
+    `Reflection: ${auto ? `${trigger}${trigger === 'step-count' ? ` (${stepCount} turns)` : ''}` : 'off'}`,
+    `worker ${worker}`,
+    ...(views !== undefined ? [`views ${views}`] : []),
+    ...(episodes !== undefined ? [`episodes ${episodes}`] : []),
+  ].join(' · ')
+  const warnings: string[] = []
+  if (isLegacyAbi1) warnings.push('ABI1 (legacy) is deprecated and frozen; migrate to ABI2')
+  if (blocker) warnings.push(`blocker=${blocker}`)
+  if (savedProposal && diag.committed === false) warnings.push('savedProposal=retained')
+  if (diag.healthy === false) warnings.push('budget exceeded')
+  if (Array.isArray(diag.conflict) && diag.conflict.length) warnings.push(`conflicts=${diag.conflict.length}`)
+  else if (typeof diag.conflicts === 'number' && diag.conflicts > 0)
+    warnings.push(`conflicts=${diag.conflicts}`)
+  if (typeof diag.lastError === 'string' && diag.lastError) warnings.push(`lastError=${diag.lastError}`)
+  return [
+    header,
+    details,
+    ...(warnings.length ? [`Attention: ${warnings.join(', ')}`] : []),
+    'Commands: /mh-memory status | doctor | palace | cleanup',
+  ].join('\n')
+}
 
 export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}) {
   registerWorkflowPresentation(pi)
@@ -65,6 +126,7 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
       if (
         ![
           'status',
+          'summary',
           'menu',
           'policy',
           'help',
@@ -85,7 +147,7 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
         ].includes(subcommand)
       ) {
         ctx.ui.notify(
-          'Use /mh-memory [status|menu|policy [on|off|step-count <1..100000>|compaction-event]|help|capacity|retained-preview|cleanup|retire|prepared-retire [status]|remember <text>|dream|doctor|palace [close|json]|init]. This command never enables memory or changes permissions.',
+          'Use /mh-memory [status|summary|menu|policy [on|off|step-count <1..100000>|compaction-event]|help|capacity|retained-preview|cleanup|retire|prepared-retire [status]|remember <text>|dream|doctor|palace [close|json]|init]. This command never enables memory or changes permissions.',
           'warning',
         )
         return
@@ -100,20 +162,22 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
       try {
         const observe = attention.capture(ctx)
         const openPalace = async () => {
-          if (ctx.mode !== 'tui' || !ctx.hasUI) return
+          if ((ctx.mode !== 'tui' && ctx.mode !== 'rpc') || !ctx.hasUI) return
           const label = 'Generating Memory viewer...'
+          const isTui = ctx.mode === 'tui'
           let frameIndex = 0
           const renderIndicator = () => {
+            if (!isTui) return
             const rawFrame = ACTIVITY_FRAMES[frameIndex % ACTIVITY_FRAMES.length]!
             frameIndex++
             const frame = ctx.ui.theme?.fg?.('accent', rawFrame) ?? rawFrame
             const text = ctx.ui.theme?.fg?.('muted', label) ?? label
             ctx.ui.setWidget?.('mahiro-palace', [`${frame} ${text}`])
           }
-          renderIndicator()
+          if (isTui) renderIndicator()
           ctx.ui.setStatus?.('mahiro-palace', `⏳ ${label}`)
-          const timer = setInterval(renderIndicator, ACTIVITY_FRAME_MS)
-          timer.unref?.()
+          const timer = isTui ? setInterval(renderIndicator, ACTIVITY_FRAME_MS) : undefined
+          timer?.unref?.()
           try {
             const result = await runtime.openPalaceViewer(ctx)
             ctx.ui.notify(
@@ -121,8 +185,8 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
               'info',
             )
           } finally {
-            clearInterval(timer)
-            ctx.ui.setWidget?.('mahiro-palace', undefined)
+            if (timer) clearInterval(timer)
+            if (isTui) ctx.ui.setWidget?.('mahiro-palace', undefined)
             ctx.ui.setStatus?.('mahiro-palace', undefined)
           }
         }
@@ -139,6 +203,16 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
           const result = await runtime.diagnose(ctx)
           observe('memory', result)
           ctx.ui.notify(JSON.stringify(result, null, 2), 'info')
+          return
+        }
+        if (subcommand === 'summary') {
+          if (rest.length) {
+            ctx.ui.notify('Usage: /mh-memory summary', 'warning')
+            return
+          }
+          const result = (await runtime.diagnose(ctx)) as Record<string, unknown>
+          observe('memory', result)
+          ctx.ui.notify(formatMemorySummary(result), 'info')
           return
         }
         if (subcommand === 'capacity') {
@@ -788,7 +862,26 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
       }
     }
   }
-  registerWorkflowCommand(pi, 'mh-memory', memoryCommand, { open: openMemoryMenu })
+  const summarizeMemory = async (ctx: any) => {
+    const result = (await runtime.diagnose(ctx)) as Record<string, unknown>
+    attention.capture(ctx)('memory', result)
+    return formatMemorySummary(result)
+  }
+  registerWorkflowCommand(pi, 'mh-memory', memoryCommand, {
+    open: openMemoryMenu,
+    summarize: summarizeMemory,
+  })
+  registerStandaloneRpcCommand(
+    pi,
+    (line) => {
+      const match =
+        /^\/mh-memory(?:[ \t]+(status|summary|help|doctor|capacity|retained-preview|cleanup|palace(?:[ \t]+(?:close|json))?|palace-html(?:[ \t]+close)?))?$/.exec(
+          line,
+        )
+      return match ? (match[1] ?? '') : undefined
+    },
+    (args, ctx) => memoryCommand.handler(args, ctx as any),
+  )
   const string = { type: 'string' }
   const schemas = {
     agent_memory_read: memoryReadSchema,

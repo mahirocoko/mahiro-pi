@@ -7,6 +7,7 @@ import type { KernelNode, KernelRegistry } from '../lib/kernel/types.ts'
 import { nodes } from '../lib/kernel/registry.mjs'
 import {
   registerTerraPersistence,
+  resolvePersistenceModels,
   TERRA_PERSISTENCE_GUIDANCE as guidance,
   TERRA_PERSISTENCE_SECTION as section,
 } from '../lib/terra-persistence.ts'
@@ -307,5 +308,63 @@ test('public SDK/Faux: section survives memory-like replacement then real Todos 
     await runtime?.dispose()
     globalThis.fetch = savedFetch
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('resolvePersistenceModels supports custom flags/env while preserving default exact matching', () => {
+  assert.deepEqual(
+    [...resolvePersistenceModels(undefined, '')],
+    ['openai/gpt-6.1-terra', 'openai/gpt-6.2-sol'],
+  )
+  assert.deepEqual([...resolvePersistenceModels(false, '')], ['openai/gpt-6.1-terra', 'openai/gpt-6.2-sol'])
+  assert.deepEqual(
+    [...resolvePersistenceModels(' openai/gpt-6.3-terra , gpt-6.2-astra,  ', '')],
+    ['openai/gpt-6.3-terra', 'gpt-6.2-astra'],
+  )
+  assert.deepEqual(
+    [...resolvePersistenceModels('', 'anthropic/claude-opus-5-5, gpt-6.2-sol')],
+    ['anthropic/claude-opus-5-5', 'gpt-6.2-sol'],
+  )
+
+  const events = new Map<string, ((event: any, ctx: any) => unknown)[]>()
+  let customModels = 'openai/gpt-6.3-terra'
+  const pi = {
+    registerFlag() {},
+    getFlag: (name: string) => (name === 'mahiro-terra-persistence-models' ? customModels : false),
+    on(name: string, fn: any) {
+      events.set(name, [...(events.get(name) ?? []), fn])
+    },
+  } as unknown as ExtensionAPI
+  registerTerraPersistence(pi)
+  const manager = { getSessionId: () => 'terra-custom-unit' }
+  registry.set('terra-custom-unit', {
+    isPrimarySession: (ctx: ExtensionContext) => ctx.sessionManager === manager,
+  } as unknown as KernelNode)
+  try {
+    const sections: Record<string, string> = {}
+    const run = events.get('before_agent_start')![0]!
+    run(
+      {
+        messageType: 'user',
+        prompt: 'Work',
+        systemPrompt: 'Persona',
+        systemPromptOptions: { sections },
+      },
+      { sessionManager: manager, model: { provider: 'openai', id: 'gpt-6.3-terra' } },
+    )
+    assert.equal(sections[section], guidance)
+    customModels = 'gpt-6.2-astra'
+    run(
+      {
+        messageType: 'user',
+        prompt: 'Work',
+        systemPrompt: 'Persona',
+        systemPromptOptions: { sections },
+      },
+      { sessionManager: manager, model: { provider: 'openai', id: 'gpt-6.3-terra' } },
+    )
+    assert.equal(sections[section], undefined)
+  } finally {
+    registry.delete('terra-custom-unit')
   }
 })

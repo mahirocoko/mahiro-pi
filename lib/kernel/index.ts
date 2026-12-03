@@ -71,7 +71,7 @@ export default async function activateKernel(pi: ExtensionAPI) {
   const getSubagentsServiceForSession = (manager: ExtensionContext['sessionManager']) =>
     subagents?.getSubagentsServiceForSession(manager)
   const { getPermissionsService } = await import('@gotgenes/pi-permission-system')
-  // One policy owner: accept its effective allow, including wildcard and yolo.
+  // One policy owner: accept its effective allow, including wildcard and session rules.
   // DATA capabilities remain namespace metadata, not an extra feature grant.
   const requireFeaturePermission = (name: string) => {
     const decision = getPermissionsService(sessionId)?.checkPermission(name)
@@ -236,8 +236,7 @@ export default async function activateKernel(pi: ExtensionAPI) {
       grant?.state !== 'allow' ||
       grant.source !== 'tool' ||
       grant.toolName !== capability ||
-      grant.matchedSurface !== capability ||
-      grant.origin === 'yolo'
+      grant.matchedSurface !== capability
     )
       throw Error('Own-UI exact DATA authority required')
     for (const target of [
@@ -284,8 +283,7 @@ export default async function activateKernel(pi: ExtensionAPI) {
       grant?.state !== 'allow' ||
       grant.source !== 'tool' ||
       grant.toolName !== capability ||
-      grant.matchedSurface !== capability ||
-      grant.origin === 'yolo'
+      grant.matchedSurface !== capability
     )
       throw Error('Usage exact DATA authority required')
     for (const target of [
@@ -911,11 +909,9 @@ export default async function activateKernel(pi: ExtensionAPI) {
                 (grant?.source !== 'tool' ||
                   grant.toolName !== memoryPermission(root) ||
                   grant.matchedSurface !== memoryPermission(root) ||
-                  grant.origin === 'yolo' ||
                   toolGrant?.source !== 'tool' ||
                   toolGrant.toolName !== tool.name ||
-                  toolGrant.matchedSurface !== tool.name ||
-                  toolGrant.origin === 'yolo')
+                  toolGrant.matchedSurface !== tool.name)
               )
                 throw Error('Offline maintenance requires exact existing DATA and tool authority')
               if (
@@ -1059,8 +1055,7 @@ export default async function activateKernel(pi: ExtensionAPI) {
               (path === root || path.startsWith(`${root}/`)) &&
               dataGrant?.state === 'allow' &&
               dataGrant.source === 'tool' &&
-              dataGrant.matchedSurface === capability &&
-              dataGrant.origin !== 'yolo'
+              dataGrant.matchedSurface === capability
             if (ownedData) {
               for (const surface of ['read', 'path_read', 'external_directory_read']) {
                 const d = service!.checkPermission(surface, path)
@@ -1068,7 +1063,7 @@ export default async function activateKernel(pi: ExtensionAPI) {
                   throw Error('Continuity data path denied')
               }
               const t = service!.checkPermission(tool.name)
-              if (t.state !== 'allow' || t.matchedSurface !== tool.name || t.origin === 'yolo')
+              if (t.state !== 'allow' || t.matchedSurface !== tool.name)
                 throw Error('Continuity named tool authority required')
               return
             }

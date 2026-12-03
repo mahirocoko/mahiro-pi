@@ -5375,3 +5375,171 @@ test('cleanup and cleanup-episodes reclaim reviewed and forgotten episode files 
     await f.close()
   }
 })
+
+test('episodeBacklog with fallbackAnyProject picks the largest mapped project when current backlog is sparse', async () => {
+  const f = fixture()
+  const otherCwd = join(f.dir, 'other-repo')
+  const secondCwd = join(f.dir, 'second-repo')
+  mkdirSync(otherCwd, { recursive: true })
+  mkdirSync(secondCwd, { recursive: true })
+  try {
+    const configPath = join(f.root, 'config.json')
+    const nextConfig = {
+      ...f.config,
+      projects: [...f.config.projects, { id: 'other', cwd: otherCwd }, { id: 'second', cwd: secondCwd }],
+    }
+    writeFileSync(configPath, `${JSON.stringify(nextConfig, null, 2)}\n`, { mode: 0o600 })
+    const engine = new MemoryEngineController(f.root, f.env)
+    try {
+      const mkEpisode = (project: string, index: number): Episode => ({
+        id: digest(`fallback-${project}-${index}`),
+        project,
+        session: 'synthetic-session',
+        evidence: 'observed-native-unverified',
+        observedAt: `2026-01-01T00:${String(Math.floor(index / 60)).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}.000Z`,
+        entryHash: digest(`fallback-entry-${project}-${index}`),
+        input: { text: `Note ${project} ${index}`, source: 'rpc' },
+        actions: [{ text: 'Verified outcome' }],
+        results: [],
+        outcome: 'completed',
+      })
+      const unmapped = Array.from({ length: 40 }, (_, i) => mkEpisode('unmapped', i))
+      const secondEps = Array.from({ length: 6 }, (_, i) => mkEpisode('second', i))
+      const otherEps = Array.from({ length: 10 }, (_, i) => mkEpisode('other', i))
+      const currentZero = await engine.request(
+        'episodeBacklog',
+        { project: 'project', limit: 32, fallbackAnyProject: true },
+        f.context,
+      )
+      assert.deepEqual(currentZero, { ids: [] })
+      for (const ep of [...unmapped, ...secondEps, ...otherEps]) f.store.recordEpisode(ep.id, ep)
+
+      const sparseCurrent = Array.from({ length: 4 }, (_, i) => mkEpisode('project', i))
+      for (const ep of sparseCurrent) f.store.recordEpisode(ep.id, ep)
+
+      assert.deepEqual(await engine.request('episodeBacklog', { project: 'project', limit: 32 }, f.context), {
+        ids: sparseCurrent.map((ep) => ep.id),
+      })
+      assert.deepEqual(
+        await engine.request(
+          'episodeBacklog',
+          { project: 'project', limit: 32, fallbackAnyProject: true },
+          f.context,
+        ),
+        {
+          ids: otherEps.map((ep) => ep.id),
+          project: 'other',
+        },
+      )
+
+      const moreCurrent = Array.from({ length: 4 }, (_, i) => mkEpisode('project', i + 4))
+      for (const ep of moreCurrent) f.store.recordEpisode(ep.id, ep)
+      const eightCurrent = [...sparseCurrent, ...moreCurrent]
+      assert.deepEqual(
+        await engine.request(
+          'episodeBacklog',
+          { project: 'project', limit: 32, fallbackAnyProject: true },
+          f.context,
+        ),
+        { ids: eightCurrent.map((ep) => ep.id) },
+      )
+      await assert.rejects(
+        engine.request(
+          'episodeBacklog',
+          { project: 'project', limit: 32, session: 's', fallbackAnyProject: true },
+          f.context,
+        ),
+        /Invalid episode backlog/,
+      )
+    } finally {
+      await engine.close()
+    }
+  } finally {
+    await f.close()
+  }
+})
+
+test('publisher dirty preflight fails without creating .lock and post-claim check-ignore abort settles cleanly', async () => {
+  const f = fixture(0)
+  try {
+    const viewA = await f.engine.request('create', { project: 'project', shared: true }, f.context)
+    await f.engine.request(
+      'edit',
+      {
+        view: viewA.view,
+        path: 'global/preflight.md',
+        expectedHash: null,
+        text: '# Preflight check\nClean failure before lock.\n',
+        sources: [],
+      },
+      f.context,
+    )
+    await f.engine.request('ready', { view: viewA.view }, f.context)
+    const prepA = await f.engine.request('prepare', { view: viewA.view, reviewed: [] }, f.context)
+    assert.ok('plan' in prepA)
+
+    writeFileSync(join(f.root, 'Core.md'), '# Uncommitted dirty worktree\n', { mode: 0o600 })
+    const dirtyPublisher = new MemoryPublisher(f.engine, f.env)
+    const dirtyResult = await dirtyPublisher.publish(prepA.plan, f.context)
+    assert.equal(dirtyResult.stage, 'not_committed_dirty')
+    assert.equal(dirtyResult.lockRetained, false)
+    assert.equal(dirtyPublisher.hasInterruptedClaim, false)
+    assert.equal(existsSync(join(f.root, '.lock')), false)
+    assert.equal(existsSync(join(f.root, '.views/.engine-v2/staging', prepA.plan.id)), false)
+
+    // Restore clean Core.md so a fresh proposal can claim and abort on post-claim check-ignore.
+    execFileSync('git', ['checkout', '--', 'Core.md'], { cwd: f.root })
+    execFileSync('chmod', ['0600', join(f.root, 'Core.md')])
+
+    const viewB = await f.engine.request('create', { project: 'project', shared: true }, f.context)
+    await f.engine.request(
+      'edit',
+      {
+        view: viewB.view,
+        path: 'global/abort-check-ignore.md',
+        expectedHash: null,
+        text: '# Abort check-ignore\nShould settle pre-staging claim.\n',
+        sources: [],
+      },
+      f.context,
+    )
+    await f.engine.request('ready', { view: viewB.view }, f.context)
+    const prepB = await f.engine.request('prepare', { view: viewB.view, reviewed: [] }, f.context)
+    assert.ok('plan' in prepB)
+
+    const abort = new AbortController()
+    let sawClaim = false
+    let lsFilesCalls = 0
+    const context: OperationContext = {
+      ...f.context,
+      signal: abort.signal,
+      current(targets) {
+        if (targets.physical.includes(join(f.root, '.lock/owner.json'))) sawClaim = true
+        if (sawClaim && targets.physical.some((p) => p.includes(`/staging/${prepB.plan.id}`))) {
+          lsFilesCalls++
+          if (lsFilesCalls === 1) abort.abort()
+        }
+        return f.context.current(targets) && !abort.signal.aborted
+      },
+    }
+    const publisher = new MemoryPublisher(f.engine, f.env)
+    const aborted = await publisher.publish(prepB.plan, context)
+    assert.equal(lsFilesCalls, 1)
+    assert.equal(aborted.stage, 'unknown')
+    assert.equal(aborted.lockRetained, true)
+    assert.equal(publisher.hasInterruptedClaim, true)
+    assert.equal(existsSync(join(f.root, '.lock')), true)
+    assert.equal(existsSync(join(f.root, '.views/.engine-v2/staging', prepB.plan.id)), false)
+
+    const settled = await publisher.settleInterruptedClaim(f.context)
+    assert.equal(settled, true)
+    assert.equal(publisher.hasInterruptedClaim, false)
+    assert.equal(existsSync(join(f.root, '.lock')), false)
+    const journal = JSON.parse(
+      readFileSync(join(f.root, '.views/.engine-v2/journal', `${prepB.plan.id}.json`), 'utf8'),
+    )
+    assert.equal(journal.receipt.stage, 'not_committed_dirty')
+  } finally {
+    await f.close()
+  }
+})

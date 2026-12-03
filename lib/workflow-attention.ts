@@ -2,6 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 
 export type AttentionFeature = 'goal' | 'evidence' | 'ux' | 'run' | 'memory' | 'rtk'
 export const WORKFLOW_ATTENTION_WIDGET = 'mahiro-workflow-attention'
+export const WORKFLOW_ATTENTION_STATUS = 'mahiro-attention'
 const labels: Record<AttentionFeature, string> = {
   goal: 'Goal',
   evidence: 'Code Evidence',
@@ -99,6 +100,7 @@ export function workflowAttention(feature: AttentionFeature, result: unknown): s
 type Geometry = Pick<typeof import('@earendil-works/pi-tui'), 'truncateToWidth'>
 type Display = { owner: symbol; feature: AttentionFeature; rows: string[] }
 type Slot = {
+  mode: 'tui' | 'rpc'
   manager: ExtensionContext['sessionManager']
   session: string
   cwd: string
@@ -132,7 +134,8 @@ export function registerWorkflowAttention(pi: ExtensionAPI) {
     )
       return
     current.slot.display = undefined
-    current.ctx.ui.setWidget(WORKFLOW_ATTENTION_WIDGET, undefined)
+    if (current.slot.mode === 'tui') current.ctx.ui.setWidget(WORKFLOW_ATTENTION_WIDGET, undefined)
+    else current.ctx.ui.setStatus?.(WORKFLOW_ATTENTION_STATUS, undefined)
   }
   const invalidate = () => {
     epoch++
@@ -141,21 +144,38 @@ export function registerWorkflowAttention(pi: ExtensionAPI) {
   const bind = async (_event: unknown, ctx: ExtensionContext) => {
     invalidate()
     binding = undefined
-    if (retired || child || ctx.mode !== 'tui' || !ctx.hasUI || ctx.sessionManager.getHeader()?.parentSession)
+    if (
+      retired ||
+      child ||
+      (ctx.mode !== 'tui' && ctx.mode !== 'rpc') ||
+      !ctx.hasUI ||
+      ctx.sessionManager.getHeader()?.parentSession
+    )
       return
+    const mode = ctx.mode
     const captured = epoch
     const manager = ctx.sessionManager
     const session = manager.getSessionId()
     const cwd = ctx.cwd
     if (!session) return
     let slot = slots.get(ctx.ui)
-    if (!slot || slot.manager !== manager || slot.session !== session || slot.cwd !== cwd) {
-      // A new exact sink binding supersedes the old projection, not another sink's widget.
-      ctx.ui.setWidget(WORKFLOW_ATTENTION_WIDGET, undefined)
-      slot = { manager, session, cwd, next: 0, observed: 0 }
+    if (
+      !slot ||
+      slot.mode !== mode ||
+      slot.manager !== manager ||
+      slot.session !== session ||
+      slot.cwd !== cwd
+    ) {
+      // A new exact sink binding supersedes the old projection, not another sink's surface.
+      if (slot?.mode === 'rpc' || (!slot && mode === 'rpc'))
+        ctx.ui.setStatus?.(WORKFLOW_ATTENTION_STATUS, undefined)
+      if (slot?.mode === 'tui' || (!slot && mode === 'tui'))
+        ctx.ui.setWidget(WORKFLOW_ATTENTION_WIDGET, undefined)
+      slot = { mode, manager, session, cwd, next: 0, observed: 0 }
       slots.set(ctx.ui, slot)
     }
     binding = { ctx, slot, owner: Symbol('workflow-attention-owner') }
+    if (mode !== 'tui') return
     try {
       const loaded = await import('@earendil-works/pi-tui')
       if (!retired && captured === epoch && binding?.ctx === ctx) geometry = loaded
@@ -193,12 +213,12 @@ export function registerWorkflowAttention(pi: ExtensionAPI) {
         Boolean(
           !retired &&
             !child &&
-            geometry &&
             current &&
             binding === current &&
             captured === epoch &&
             slot &&
-            ctx.mode === 'tui' &&
+            ctx.mode === slot.mode &&
+            (slot.mode === 'rpc' || geometry) &&
             ctx.hasUI &&
             !ctx.sessionManager.getHeader()?.parentSession &&
             ctx.sessionManager === slot.manager &&
@@ -214,6 +234,12 @@ export function registerWorkflowAttention(pi: ExtensionAPI) {
         if (!attention) {
           // An ordinary/empty observation clears only this feature's own prior projection.
           if (slot.display?.owner === current.owner && slot.display.feature === feature) clear()
+          return
+        }
+        if (slot.mode === 'rpc') {
+          const line = `⚠ ${labels[feature]}: ${attention} (${statusCommands[feature]})`
+          slot.display = { owner: current.owner, feature, rows: [line] }
+          ctx.ui.setStatus?.(WORKFLOW_ATTENTION_STATUS, line)
           return
         }
         const display: Display = {

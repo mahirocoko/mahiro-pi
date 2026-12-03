@@ -23,7 +23,7 @@ four workflow features above, not those session-local utilities.
 
 ## On-demand workflow inspector
 
-`/mh` opens a bounded control-center picker in the primary interactive session. Session
+`/mh` opens a bounded control-center picker in the primary interactive TUI session, or prints a compact multi-surface digest notice (and `/mh <name>` per-surface summaries) in interactive RPC clients such as T3 Code (`hasUI`). Session
 steps, staging, usage, appearance, RTK, maintained memory and workflow entries delegate their existing
 owner handlers and interactive submenus (with `← Back` navigation and scope labels). Goal, Code Evidence, UX, Execution Run, RTK and maintained-memory
 entries use the **same existing feature command owner** for status and owner-authorized controls;
@@ -73,6 +73,8 @@ It does not poll, perform additional reads, parse command prose, or persist anot
 workflow store. Plain
 text responses and thrown exceptions are not converted into invented metadata.
 A healthy/empty observation clears only that feature's own displayed attention.
+In interactive RPC (`hasUI`) such as T3 Code, the same bounded observation publishes a single-line `mahiro-attention` status entry without importing terminal geometry or calling `setWidget`.
+Active primary `Goal` state likewise mirrors onto the `mahiro-goal` RPC status line (with human-readable `/mh-goal summary`, while `/mh-goal status` retains JSON).
 The next agent run, navigation and shutdown expire the projection; generation,
 manager/session/cwd and observation ordering prevent stale callbacks from
 replacing or clearing a newer owner's projection. Task and staging widgets

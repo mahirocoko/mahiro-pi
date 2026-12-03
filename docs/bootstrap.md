@@ -318,8 +318,12 @@ pnpm install:profile --remove-default-deny
 
 The flag deletes that exact key/value; it never substitutes blanket allow.
 An absent key is idempotent; an existing non-deny value with the flag rejects.
-Unset fallback belongs to public PSS (`ask`); existing yolo settings are unchanged.
-PSS 42 supports optional `commandEffects` declarations, but this installer's
+Unset fallback belongs to public PSS (`ask`); PSS 46.1.1 retired `yoloMode` in
+`config.json` (ignored and warned if set — session `auto-approve` is runtime-only
+via `pi --auto-approve` or `/permission-system:auto-approve on`, while persistent
+default allow uses explicit `permission["*"]: "allow"` /
+`external_directory["*"]: "allow"`).
+PSS 46.1.1 supports optional `commandEffects` declarations, but this installer's
 validation-only subset refuses that field unchanged rather than rewriting an
 existing profile it cannot preserve. Its accepted config arrays follow PSS's
 1,000-entry cap; PSS's declaration is not installed or enabled here.
@@ -380,7 +384,7 @@ rules can win, including a trailing allow that defeats the defaults.
 Generic `permission.path`, scalar `path_read` or uncertain nonuniversal surface
 wildcards skip automatic insertion unchanged with a reason. Unsupported ordering
 or malformed configuration refuses. Write/tool/Bash/external-directory policy and
-yolo are untouched. This is incomplete read-policy advice, **not write protection,
+session auto-approve are untouched. This is incomplete read-policy advice, **not write protection,
 complete secret detection or a sandbox**. PSS recognizes a limited set of Bash
 operands; arbitrary interpreter file access is not detected.
 

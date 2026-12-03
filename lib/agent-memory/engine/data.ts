@@ -1912,31 +1912,65 @@ export class MemoryDataEngine {
     if ((await this.head()) !== revision) throw Error('Episode revision changed')
     return selected
   }
-  private async episodeBacklog(project: string, limit: number, session?: string) {
+  private async episodeBacklog(project: string, limit: number, session?: string, fallbackAnyProject = false) {
     const revision = await this.head()
     const ledger = await this.ledger(revision)
-    const pending = []
+    const reviewed = new Set(ledger.reviewed)
+    const pending: ReturnType<typeof observedEpisode>[] = []
+    const otherByProject = new Map<string, ReturnType<typeof observedEpisode>[]>()
     for (const name of await this.episodeNames()) {
       const id = name.slice(0, -5)
-      if (
-        ledger.reviewed.includes(id) ||
-        ledger.forgottenSources.some((entry) => entry.source === id && entry.project === project)
-      )
-        continue
+      if (reviewed.has(id)) continue
       const episode = observedEpisode(JSON.parse(await this.read(join(this.root, '.episodes', name), 16384)))
       if (episode.id !== id) throw Error('Invalid episode filename identity')
+      if (ledger.forgottenSources.some((entry) => entry.source === id && entry.project === episode.project))
+        continue
       if (
         episode.project === project &&
         (session === undefined || 'kind' in episode || episode.session === session)
-      )
+      ) {
         pending.push(episode)
+      } else if (fallbackAnyProject && session === undefined && episode.project !== project) {
+        let bucket = otherByProject.get(episode.project)
+        if (!bucket) {
+          bucket = []
+          otherByProject.set(episode.project, bucket)
+        }
+        bucket.push(episode)
+      }
     }
     if ((await this.head()) !== revision) throw Error('Episode revision changed')
+    const byOrder = (a: ReturnType<typeof observedEpisode>, b: ReturnType<typeof observedEpisode>) =>
+      a.observedAt.localeCompare(b.observedAt) || a.id.localeCompare(b.id)
+    pending.sort(byOrder)
+    if (fallbackAnyProject && session === undefined && pending.length < 8 && otherByProject.size > 0) {
+      const { config } = await this.config()
+      const mapped = new Set(config.projects.map((entry) => entry.id))
+      let bestProject: string | undefined
+      let bestList: ReturnType<typeof observedEpisode>[] | undefined
+      for (const [otherProject, list] of otherByProject) {
+        if (!mapped.has(otherProject) || list.length <= pending.length) continue
+        list.sort(byOrder)
+        if (
+          !bestList ||
+          list.length > bestList.length ||
+          (list.length === bestList.length &&
+            (list[0]!.observedAt.localeCompare(bestList[0]!.observedAt) ||
+              otherProject.localeCompare(bestProject!)) < 0)
+        ) {
+          bestProject = otherProject
+          bestList = list
+        }
+      }
+      if (bestProject && bestList) {
+        return {
+          ids: bestList.slice(0, limit).map((episode) => episode.id),
+          project: bestProject,
+        }
+      }
+    }
     return {
-      ids: pending
-        .sort((a, b) => a.observedAt.localeCompare(b.observedAt) || a.id.localeCompare(b.id))
-        .slice(0, limit)
-        .map((episode) => episode.id),
+      ids: pending.slice(0, limit).map((episode) => episode.id),
     }
   }
   private async episodeCredit(project: string, session: string) {
@@ -2811,7 +2845,7 @@ export class MemoryDataEngine {
       }
       case 'episodeBacklog': {
         const args = input as Input<'episodeBacklog'>
-        return await this.episodeBacklog(args.project, args.limit, args.session)
+        return await this.episodeBacklog(args.project, args.limit, args.session, args.fallbackAnyProject)
       }
       case 'episodeCredit': {
         const args = input as Input<'episodeCredit'>

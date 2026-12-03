@@ -1,16 +1,16 @@
 {
   "current": {
-    "dist/public.d.ts": "ea45d79c230b6b328e721c4e5fd03ee069221ddc2167f66152c36a82d9757292",
-    "src/index.ts": "1a359a2c1dfa7db1df13686c28af5d6c6de4f3c842ec995b96b92c86905eb984",
+    "dist/public.d.ts": "4c505000899eac0cf2d046bcfa57f40cc90d6c6a95490f48cd05d794f5d421c1",
+    "src/index.ts": "5d1fa64b1616c155c88c8e81a55755f945e85513a2ae95e17133f741d163e307",
     "src/lifecycle/create-subagent-session.ts": "94e4c1da470220000230bb383620289bc7eea4b00f5dcf2e01d43f6f58192571",
-    "src/lifecycle/subagent.ts": "55087fd95c7d69bf8c7a6e6df4bcc5d2ad04bc6de12c722ea3358ccb7cc5a657",
-    "src/lifecycle/subagent-manager.ts": "df6e9fa525d51fde4e3187933af12f1b84284946e4b77512d03fc8bcd3ffca0b",
+    "src/lifecycle/subagent.ts": "5f6c3b9208a1843745cdbb691d3cd7d593a2a67dd886a1af3190dc8be47587ae",
+    "src/lifecycle/subagent-manager.ts": "378f196e75f8eece82aeb970190359af012268371ae445fef3f30a8847f20787",
     "src/lifecycle/subagent-session.ts": "9c9d3aa4d659a50ba32d71fc533e1084260c1a8d9ae705f30ce2c8e1989b0e55",
     "src/service/child-controls.ts": "24415fd13baa2355c7c9555d2da1243f665aaacce59a99fbc4f279a68ccdb22e",
     "src/service/service-adapter.ts": "3f31400c33a72bd6ce9d5389589f3fb7799e7b7d75453b944a6a25dc01a9abf1",
     "src/service/service.ts": "638163533fd6d77351bb8ddc3eba0f4c38ffa1c02bd50619a919e7b78dcd628d",
     "src/service/session-owner.ts": "1b68e27f7b8dce47e54be3464ae35efce607562e737fd5f2670bd240678dd43d",
-    "src/tools/agent-tool.ts": "bfa8d2cbfe00a18f445e7df55953cf32cee419f755cb54da8f936b9fcf0d9868",
+    "src/tools/agent-tool.ts": "7b364e2fe62012fa7affd300e7a578f89d18369583d4b1ab9cf0ac8481b64d53",
     "src/lifecycle/parent-snapshot.ts": "39f239b75a029f47b56ce74e05bb6e3c790153c45b4b3fc20bdd3bfcb979bc44",
     "src/runtime.ts": "984660e095b3eab677e28b20feb569082ee84211c89e40a342e233361740d4a6"
   }

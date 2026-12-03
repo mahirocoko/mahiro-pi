@@ -16,6 +16,7 @@ export interface ReflectionDrain {
   id: number
   ids: readonly string[]
   next: number
+  targetProject?: string
 }
 
 export interface ReflectionWindow {
@@ -45,10 +46,20 @@ export function createReflectionWindow(): ReflectionWindow {
 const tracked = (window: ReflectionWindow, id: string) =>
   window.pendingIds.includes(id) || (window.drain?.ids.includes(id) ?? false)
 
-const freeze = (window: ReflectionWindow, ids: readonly string[], consumeSteps: boolean) => {
+const freeze = (
+  window: ReflectionWindow,
+  ids: readonly string[],
+  consumeSteps: boolean,
+  targetProject?: string,
+) => {
   window.drainSerial += 1
   window.stepsAtCapture = consumeSteps ? window.steps : 0
-  window.drain = { id: window.drainSerial, ids: Object.freeze(ids.slice()), next: 0 }
+  window.drain = {
+    id: window.drainSerial,
+    ids: Object.freeze(ids.slice()),
+    next: 0,
+    ...(targetProject !== undefined ? { targetProject } : {}),
+  }
   return nextReflectionDelivery(window)
 }
 
@@ -128,6 +139,28 @@ export function openReflectionBacklog(
   if (!ids.length) return []
   window.pendingIds = window.pendingIds.filter((id) => !seen.has(id))
   return freeze(window, ids, false)
+}
+
+// Cross-project capacity recovery. Leaves window.pendingIds (which belong to currentProject) untouched.
+export function openReflectionTargetBacklog(
+  window: ReflectionWindow,
+  currentProject: string,
+  targetProject: string,
+  backlogIds: readonly string[],
+): readonly string[] {
+  if (window.drain || backlogIds.length === 0) return []
+  if (window.project !== null && window.project !== currentProject) return []
+  window.project = currentProject
+  const ids: string[] = []
+  const seen = new Set<string>()
+  for (const id of backlogIds) {
+    if (seen.has(id)) continue
+    seen.add(id)
+    ids.push(id)
+    if (ids.length === reflectionBacklogLimit) break
+  }
+  if (!ids.length) return []
+  return freeze(window, ids, false, targetProject)
 }
 
 export function applyDerivedAssistantCredit(

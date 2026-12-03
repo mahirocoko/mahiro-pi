@@ -80,6 +80,14 @@ Their colors, scripts and runtime integration are not imported.
   than fabricating an enabled mode. Legacy values display off. See
   [RTK execution and permission boundaries](rtk.md); the example is source behavior,
   not evidence of installed profile activation or verified savings.
+- Permission default status (`mahiro-policy`) queries public PSS
+  `getToolPermission` (`*`, `external_directory`, `bash`) on startup,
+  `permissions:ready` and before turns, rendering in both the TUI footer
+  right-aligned group and interactive `hasUI` RPC sessions such as T3 Code. It
+  shows `⚡ Auto-allow`, `⚡ Auto-allow (cwd)` or `🔒 Policy deny` and omits the
+  cell under the ordinary `ask` default. It reads no config files directly,
+  grants no authority, stays silent in headless/subagent runs, and coexists
+  with PSS 46.1.1's runtime-only `permission-system: auto-approve` indicator.
 
 Model identity and safety warnings take priority over optional detail. Public
 visible width/truncation preserves Thai and emoji graphemes.
@@ -265,5 +273,5 @@ Silent injected test runners do not prove speakers, voice availability or live a
 Owners: [status](../extensions/mahiro-status.ts), [activity](../lib/activity.ts),
 [footer](../lib/footer.ts), [usage inspector](../lib/usage.ts),
 [quota cache](../lib/quota.ts), [CLI credential boundary](../lib/codex-cli-quota.ts),
-[Herdr publisher](../lib/status.ts) and
+[Herdr publisher](../lib/status.ts), [permission status](../lib/permission-status.ts) and
 [completion voice](../lib/finish-voice.ts).

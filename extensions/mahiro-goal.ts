@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
-import { registerWorkflowCommand, selectHubMenu } from '../lib/workflow-hub.ts'
+import { registerStandaloneRpcCommand, registerWorkflowCommand, selectHubMenu } from '../lib/workflow-hub.ts'
 import { registerWorkflowAttention } from '../lib/workflow-attention.ts'
 import { registerWorkflowPresentation, workflowRenderers } from '../lib/workflow-ui.ts'
 import {
@@ -150,7 +150,18 @@ export default function mahiroGoal(pi: ExtensionAPI) {
         'Create a Goal and start work: /mh-goal <objective>. Use help for status and management commands.',
       handler,
     },
-    { open: openGoalMenu },
+    {
+      open: openGoalMenu,
+      summarize: (ctx) => runtime.command('summary', ctx),
+    },
+  )
+  registerStandaloneRpcCommand(
+    pi,
+    (line) => {
+      const match = /^\/mh-goal(?:[ \t]+(status|summary|list|help))?$/.exec(line)
+      return match ? (match[1] ?? 'status') : undefined
+    },
+    (args, ctx) => handler(args, ctx),
   )
   pi.registerCommand('mh-goal-status', {
     description: 'Read native Goal status (no busy panel or Herdr publication)',

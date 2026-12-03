@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 import { readRTKStats, rtkStatsArgs, type RTKScope, type RTKStatsResult } from './rtk-stats.ts'
 import { openRTKPanel } from './rtk-panel.ts'
-import { registerWorkflowCommand, selectHubMenu } from './workflow-hub.ts'
+import { registerStandaloneRpcCommand, registerWorkflowCommand, selectHubMenu } from './workflow-hub.ts'
 import { registerWorkflowAttention } from './workflow-attention.ts'
 import { registerWorkflowPresentation, workflowRenderers } from './workflow-ui.ts'
 import {
@@ -21,6 +21,17 @@ import {
   type RTKBinding,
 } from './rtk-state.ts'
 export { rtkModes, validateRTKState } from './rtk-state.ts'
+
+export function formatRTKSummary(statusResult: Record<string, unknown>): string {
+  const modeValue = typeof statusResult.mode === 'string' ? statusResult.mode : 'off'
+  const storedValue = typeof statusResult.storedMode === 'string' ? statusResult.storedMode : modeValue
+  const sequence = typeof statusResult.sequence === 'number' ? statusResult.sequence : 0
+  return [
+    `RTK · mode ${modeValue}${storedValue !== modeValue ? ` (stored ${storedValue})` : ''} · seq ${sequence}`,
+    `Interception: ${modeValue === 'on' ? 'enabled for independently allowed commands' : 'disabled (native Bash unchanged)'}`,
+    'Commands: /mh-rtk status | gain [project|all] | rewrite <cmd> | doctor',
+  ].join('\n')
+}
 
 export const RTK_HELPER_BOUNDS = Object.freeze({
   inputBytes: 4096,
@@ -194,10 +205,17 @@ export function registerRTK(
     statusContext = undefined
     if (!ctx || statusOwners.get(ctx.ui) !== statusOwner) return
     statusOwners.delete(ctx.ui)
-    if (isCurrent(ctx)) ctx.ui.setStatus('mahiro-rtk', undefined)
+    if (isCurrent(ctx) && typeof ctx.ui?.setStatus === 'function') ctx.ui.setStatus('mahiro-rtk', undefined)
   }
   const publishStatus = (ctx: any, available: boolean) => {
-    if (!alive || ctx.mode !== 'tui' || !ctx.hasUI || !isCurrent(ctx)) return
+    if (
+      !alive ||
+      (ctx.mode !== 'tui' && ctx.mode !== 'rpc') ||
+      !ctx.hasUI ||
+      typeof ctx.ui?.setStatus !== 'function' ||
+      !isCurrent(ctx)
+    )
+      return
     if (statusContext?.ui !== ctx.ui) clearStatus()
     statusOwners.set(ctx.ui, statusOwner)
     statusContext = ctx
@@ -571,52 +589,62 @@ export function registerRTK(
       controls = true
     }
   }
-  registerWorkflowCommand(
-    pi,
-    'mh-rtk',
-    {
-      description:
-        'RTK usage | gain [project|all] | menu | status | mode <off|on> <sequence> | rewrite <command> | log | doctor',
-      handler: async (input: string, ctx: any) => {
-        try {
-          if (
-            input.length > 8192 ||
-            // Only a blank spaces/tabs command bypasses the control guard.
-            // Newlines and other controls remain rejected, including alone.
-            (!/^[ \t]*$/.test(input) && /[\x00-\x1f\x7f]/.test(input))
-          )
-            throw Error('Bounded RTK command required')
-          const [operation, requested, sequence] = (input.trim() || 'gain').split(/\s+/)
-          if (operation === 'menu') {
-            await openUsage(ctx, 'project', true)
-            return
-          }
-          if (operation === 'gain') {
-            if (
-              (requested !== undefined && !['project', 'all'].includes(requested)) ||
-              sequence !== undefined
-            )
-              throw Error('Use /mh-rtk gain [project|all]')
-            await openUsage(ctx, (requested ?? 'project') as RTKScope)
-            return
-          }
-          const args =
-            operation === 'mode'
-              ? {
-                  operation,
-                  mode: requested,
-                  expected_sequence: /^\d+$/.test(sequence ?? '') ? Number(sequence) : -1,
-                }
-              : operation === 'rewrite'
-                ? { operation, command: input.slice(input.indexOf(' ') + 1) }
-                : { operation }
-          ctx.ui.notify(JSON.stringify(await run(args, ctx)), 'info')
-        } catch (e) {
-          ctx.ui.notify(e instanceof Error ? e.message : 'RTK failed', 'error')
+  const summarizeRTK = async (ctx: any) =>
+    formatRTKSummary((await run({ operation: 'status' }, ctx)) as Record<string, unknown>)
+  const rtkCommand = {
+    description:
+      'RTK usage | summary | gain [project|all] | menu | status | mode <off|on> <sequence> | rewrite <command> | log | doctor',
+    handler: async (input: string, ctx: any) => {
+      try {
+        if (
+          input.length > 8192 ||
+          // Only a blank spaces/tabs command bypasses the control guard.
+          // Newlines and other controls remain rejected, including alone.
+          (!/^[ \t]*$/.test(input) && /[\x00-\x1f\x7f]/.test(input))
+        )
+          throw Error('Bounded RTK command required')
+        const [operation, requested, sequence] = (input.trim() || 'gain').split(/\s+/)
+        if (operation === 'summary') {
+          if (requested !== undefined || sequence !== undefined) throw Error('Use /mh-rtk summary')
+          ctx.ui.notify(await summarizeRTK(ctx), 'info')
+          return
         }
-      },
+        if (operation === 'menu') {
+          await openUsage(ctx, 'project', true)
+          return
+        }
+        if (operation === 'gain') {
+          if ((requested !== undefined && !['project', 'all'].includes(requested)) || sequence !== undefined)
+            throw Error('Use /mh-rtk gain [project|all]')
+          await openUsage(ctx, (requested ?? 'project') as RTKScope)
+          return
+        }
+        const args =
+          operation === 'mode'
+            ? {
+                operation,
+                mode: requested,
+                expected_sequence: /^\d+$/.test(sequence ?? '') ? Number(sequence) : -1,
+              }
+            : operation === 'rewrite'
+              ? { operation, command: input.slice(input.indexOf(' ') + 1) }
+              : { operation }
+        ctx.ui.notify(JSON.stringify(await run(args, ctx)), 'info')
+      } catch (e) {
+        ctx.ui.notify(e instanceof Error ? e.message : 'RTK failed', 'error')
+      }
     },
-    { open: openUsage },
+  }
+  registerWorkflowCommand(pi, 'mh-rtk', rtkCommand, { open: openUsage, summarize: summarizeRTK })
+  registerStandaloneRpcCommand(
+    pi,
+    (line) => {
+      const match = /^\/mh-rtk(?:[ \t]+(status|summary|doctor|log|gain(?:[ \t]+(?:project|all))?))?$/.exec(
+        line,
+      )
+      return match ? (match[1] ?? '') : undefined
+    },
+    (args, ctx) => rtkCommand.handler(args, ctx),
   )
   return {
     initialize(ctx: any) {

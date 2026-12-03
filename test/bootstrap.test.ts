@@ -461,7 +461,7 @@ localTest(
   () => {
     for (const packages of [
       [{ source: product, extensions: [] }],
-      ['npm:@gotgenes/pi-subagents@25.0.5'],
+      ['npm:@gotgenes/pi-subagents@26.0.2'],
       ['../mahiro-pi'],
     ])
       fixture((_root, r) => {
@@ -506,7 +506,7 @@ test('package locators and child exclusion survive replacement of a disposable p
       retarget(newOwner)
       rmSync(oldOwner, { recursive: true })
       assert.equal(existsSync(oldOwner), false)
-      assert.equal(parse(join(parse(settingsPath).packages[0], 'package.json')).version, '42.0.2')
+      assert.equal(parse(join(parse(settingsPath).packages[0], 'package.json')).version, '46.1.1')
       const after = inspectBootstrap(r)
       assert.equal(after.dependencies.permissions, newOwner)
       applyBootstrap(after, after.digest)
@@ -689,17 +689,17 @@ test('owned upgrade rejects filtered/unsupported aliases, guard exclusions, syml
 test('bootstrap Mods preflight rejects wrong dependency pins, missing patch ownership and reversed guard order', () => {
   const metadata = {
     dependencies: {
-      '@gotgenes/pi-subagents': '25.0.5',
-      '@gotgenes/pi-permission-system': '42.0.2',
+      '@gotgenes/pi-subagents': '26.0.2',
+      '@gotgenes/pi-permission-system': '46.1.1',
     },
     pi: { extensions: ['./lib/guards/bootstrap.ts', './lib/guards/index.ts'] },
   }
   const permissionHash = 'c'.repeat(64)
   const permissionMapping =
-    "'@gotgenes/pi-permission-system@42.0.2': patches/@gotgenes__pi-permission-system@42.0.2.patch"
-  const permissionLock = `hash: ${permissionHash}\n    path: patches/@gotgenes__pi-permission-system@42.0.2.patch`
+    "'@gotgenes/pi-permission-system@46.1.1': patches/@gotgenes__pi-permission-system@46.1.1.patch"
+  const permissionLock = `hash: ${permissionHash}\n    path: patches/@gotgenes__pi-permission-system@46.1.1.patch`
   const hash = 'a'.repeat(64),
-    workspace = "'@gotgenes/pi-subagents@25.0.5': patches/@gotgenes__pi-subagents@25.0.5.patch",
+    workspace = "'@gotgenes/pi-subagents@26.0.2': patches/@gotgenes__pi-subagents@26.0.2.patch",
     lock = `hash: ${hash}`
   assert.doesNotThrow(() => assertBootstrapModsContract(metadata, workspace, lock, hash))
   assert.doesNotThrow(() =>

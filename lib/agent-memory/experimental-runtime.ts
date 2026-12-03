@@ -1,19 +1,13 @@
-import { spawn } from 'node:child_process'
-import { readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { lstat, realpath } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { join } from 'node:path'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
-import { createLearnedSkillReader } from '../agent-skill-learning/view.ts'
-import { bytes, digest, hasSecret, objectShape, validId } from '../continuity/records.ts'
-import { selectedVerification, verificationResultText } from './verification-evidence.ts'
+import { bytes, digest, hasSecret, objectShape } from '../continuity/records.ts'
 import { recordMemoryDiagnostic } from '../guards/memory-fixture.mjs'
-import { renderAbi2PalacePage, type PalaceRenderInput } from '../palace-render/abi2-page.ts'
 import { resolveAgentDir } from '../setup.ts'
 import { compactionBoundary, compactionObservation } from './compaction.ts'
 import { type AttemptOutcome, createAttempt } from './engine/attempt.ts'
 import { attemptTimingSink, type AttemptTimingEvent } from './engine/attempt-timing.ts'
 import { assertCurrent, MemoryEngineController, type OperationContext } from './engine/controller.ts'
-import { executorDrained } from './engine/executor.ts'
 import { initializeMemoryRoot, prepareInitialization } from './engine/initializer.ts'
 import { atomicPrivate } from './engine/io.ts'
 import { MemoryLifetime } from './engine/lifetime.ts'
@@ -27,16 +21,21 @@ import {
 } from './engine/policy.ts'
 import type { Input, Method, Output } from './engine/protocol.ts'
 import { MemoryPublisher } from './engine/publisher.ts'
-import { allowedDirectory, allowedPath, ensureTieredFrontmatter } from './engine/schema.ts'
-import { extractFrontmatterAndLinks } from './retrieval.ts'
+import { allowedPath } from './engine/schema.ts'
+import { createDiagnosticsCoordinator } from './experimental-diagnostics.ts'
+import { type Draft, executeMemoryCommit, executeMemoryEdit } from './experimental-edit.ts'
+import { createPalaceViewerCoordinator } from './experimental-palace.ts'
+import {
+  createStatusPublisher,
+  formatReflectionStatus,
+  resolveProjectSlug,
+  type RuntimeBinding,
+} from './experimental-status.ts'
 import type { EngineWorkerValue, MemoryABIV2 } from './experimental-contracts.ts'
+import type { MemoryFailureKind } from './failure-notices.ts'
 import { memoryCurationDoctrine } from './guidance.ts'
-import { createMemoryFailureNoticeTracker, type MemoryFailureKind } from './failure-notices.ts'
-import { buildMemoryInvocationContext, type MemoryProjectionReceipt } from './invocation-context.ts'
-import type { KnowledgeHistory } from './knowledge-history.ts'
+import type { MemoryProjectionReceipt } from './invocation-context.ts'
 import { isOfflineMaintenanceSession, reportOfflineMaintenanceProgress } from './offline-bootstrap.ts'
-import { buildPalaceDiagnostic, type PalaceDiagnostic } from './palace-diagnostic.ts'
-import { buildPalaceHandoff } from './palace-handoff.ts'
 import { primaryDelegationDoctrine } from './prompt.ts'
 import {
   memoryFailure,
@@ -52,14 +51,6 @@ import {
   type ReflectionTrigger,
 } from './reflection-config.ts'
 import {
-  appendedSuffix,
-  appendedSuffixSync,
-  sameSessionAnchor,
-  sessionAnchor,
-  sessionSuffixBound,
-  type SessionAnchor,
-} from './session-branch.ts'
-import {
   applyDerivedAssistantCredit,
   completeReflectionDelivery,
   createReflectionWindow,
@@ -68,6 +59,7 @@ import {
   openReflectionBacklog,
   openReflectionCapture,
   openReflectionDrain,
+  openReflectionTargetBacklog,
   recordReflectionRetryOutcome,
   reflectionBacklogLimit,
   reflectionDeliveryLimit,
@@ -75,8 +67,18 @@ import {
   stopReflectionDrain,
 } from './reflection-schedule.ts'
 import type { MemoryNode } from './runtime.ts'
+import {
+  appendedSuffix,
+  appendedSuffixSync,
+  type SessionAnchor,
+  sessionAnchor,
+  sessionSuffixBound,
+} from './session-branch.ts'
 import type { TurnEpisode } from './store.ts'
+import { selectedVerification, verificationResultText } from './verification-evidence.ts'
 import { installedWriter, preflightWriterRoute } from './writer-route.ts'
+
+export { formatReflectionStatus, resolveProjectSlug }
 
 const resetCheck = <T>(enabled: boolean, code: OfflineResetFailureCode, check: () => T): T => {
   try {
@@ -88,69 +90,12 @@ const resetCheck = <T>(enabled: boolean, code: OfflineResetFailureCode, check: (
 
 const writerLifetimeMs = 240000
 const publicationReserveMs = 30000
-const statusOwnersKey = Symbol.for('@mahirocoko/pi-memory:status-owners')
-const statusOwners: WeakMap<object, object> = ((
-  globalThis as unknown as Record<symbol, WeakMap<object, object>>
-)[statusOwnersKey] ??= new WeakMap())
 
-export function formatReflectionStatus(
-  mode: { trigger: ReflectionTrigger; stepCount: number },
-  steps?: number,
-) {
-  if (mode.trigger === 'off') return '💤 off'
-  if (mode.trigger === 'compaction-event') return '🗜️ compact'
-  if (typeof steps === 'number' && Number.isSafeInteger(steps) && steps >= 0)
-    return `😴 ${steps}/${mode.stepCount}`
-  return `😴 ${mode.stepCount}`
-}
-
-export function resolveProjectSlug(
-  cwd: string,
-  projects: ReadonlyArray<{ cwd?: unknown; id?: unknown }>,
-  explicitSlug?: string,
-): string {
-  if (!explicitSlug) {
-    const mapped = projects.find((entry) => entry?.cwd === cwd && typeof entry.id === 'string')?.id as
-      | string
-      | undefined
-    if (mapped) return mapped
-  }
-  const rawSlug =
-    explicitSlug ??
-    basename(cwd)
-      .toLowerCase()
-      .replace(/[^a-z0-9-]+/g, '-')
-      .replace(/-+/g, '-')
-      .replace(/^-|-$/g, '')
-      .slice(0, 60)
-  const baseSlug = /^[a-z0-9]/.test(rawSlug) ? rawSlug : `p-${rawSlug || 'project'}`.slice(0, 60)
-  let slug = baseSlug
-  let suffix = 2
-  while (projects.some((entry) => entry?.id === slug && entry?.cwd !== cwd)) {
-    slug = `${baseSlug.slice(0, 56)}-${suffix++}`
-  }
-  return slug
-}
-
-interface RuntimeBinding {
-  manager: ExtensionContext['sessionManager']
-  sessionId: string
-  node: MemoryNode
-  abi: MemoryABIV2
-  generation: unknown
-  root: string
-}
-interface Draft {
-  view: string
-  base: string
-  configHash: string
-  project: string
-  deadline: number
-}
 interface Job {
   id?: string
   value: EngineWorkerValue
   phase: 'starting' | 'running' | 'integrating' | 'retired'
+  integrating?: Promise<void>
   stop(): void
   cancel(outcome?: AttemptOutcome): void
   finish(): Promise<void>
@@ -207,41 +152,8 @@ const viewerReadActions = new Set([
   'retained-preview',
 ])
 
-interface PalaceViewerCapture {
-  handoff: PalaceRenderInput
-  token: number
-  binding: RuntimeBinding
-  admission: number
-  branch: SessionAnchor
-  project: string
-  revision: string
-  configHash: string
-  structureDigest: string
-  snapshotDigest: string
-  historyJson: string | undefined
-  files: import('./palace-structure.ts').PalaceStructureFile[]
-}
-
-interface PalaceViewerOpening {
-  abort: AbortController
-  done: Promise<void>
-  finish(): void
-}
-
 export interface ExperimentalRuntimeConfig {
   openBrowser?: (url: string, filePath?: string) => void | Promise<void>
-}
-
-function openSystemBrowser(url: string) {
-  const [command, args] =
-    process.platform === 'darwin'
-      ? ['open', [url]]
-      : process.platform === 'win32'
-        ? ['cmd', ['/c', 'start', '', url]]
-        : ['xdg-open', [url]]
-  const child = spawn(command, args, { shell: false, stdio: 'ignore', detached: true })
-  child.on('error', () => {})
-  child.unref()
 }
 
 export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: ExperimentalRuntimeConfig = {}) {
@@ -264,7 +176,6 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
     | undefined
   let pending: PendingEpisode | undefined
   const reflection = createReflectionWindow()
-  const failureNotices = createMemoryFailureNoticeTracker()
   let reflectionFence:
     | {
         token: number
@@ -288,6 +199,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
     generation: unknown
     manager: ExtensionContext['sessionManager']
     drainId: number
+    targetProject?: string
   }
   const reflectionLaunchLive = (ctx: ExtensionContext, launch: ReflectionLaunch) =>
     active &&
@@ -337,6 +249,27 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
   // launch already awaiting work. It does not change the admission captured by
   // the input that precedes an ordinary before_agent_start. Compaction keeps
   // its own serial, and an explicit reflect does not use this fence.
+  const cancelPendingJob = () => {
+    if (job && job.phase !== 'integrating') job.cancel()
+  }
+  const awaitIntegrating = async (signal?: AbortSignal) => {
+    const currentJob = job
+    if (!currentJob || currentJob.phase !== 'integrating' || !currentJob.integrating) return
+    if (signal?.aborted) throw Error('Memory operation aborted')
+    const done = currentJob.integrating.catch(() => {})
+    if (!signal) {
+      await done
+      return
+    }
+    await new Promise<void>((resolveDone, rejectDone) => {
+      const onAbort = () => rejectDone(Error('Memory operation aborted'))
+      signal.addEventListener('abort', onAbort, { once: true })
+      done.then(() => {
+        signal.removeEventListener('abort', onAbort)
+        resolveDone()
+      })
+    })
+  }
   const invalidateForegroundLaunch = (ctx: ExtensionContext) => {
     if (!active || !binding || ctx.sessionManager !== binding.manager) return
     if (pinned?.managedMemory?.isPrimarySession(ctx) !== true) return
@@ -347,7 +280,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
     )
       return
     launchFence++
-    job?.cancel()
+    cancelPendingJob()
   }
   const retireDrain = (drainId: number | undefined) => {
     if (drainId === undefined || !stopReflectionDrain(reflection, drainId)) return
@@ -360,7 +293,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
     ctx: ExtensionContext,
     ids: readonly string[],
     boundFence?: number,
-  ) => Promise<void> = async () => {}
+  ) => Promise<boolean> = async () => false
   let outcome: string | undefined
   let compactionCheckpoint: string | undefined
   let compacting: ReturnType<typeof compactionBoundary> | undefined
@@ -376,141 +309,38 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
   // Ordinary input admission must not revoke an otherwise valid compaction event.
   let compactionSerial = 0
   const lifetime = new MemoryLifetime()
+  let retiringGracefully = false
+  let gracefulRetirement: Promise<void> | undefined
   let retirement: Promise<void> | undefined
   let releaseRuntime: (() => void) | undefined
   let releaseController: (() => void) | undefined
   let unregisterRetire: (() => void) | undefined
   let bindingSerial = 0
-  let viewerSerial = 0
-  let viewerOpening: PalaceViewerOpening | undefined
   let treeResume:
     | (RuntimeBinding & { serial: number; token: number; drained: Promise<void>; ready: boolean })
     | undefined
-  const statusOwner = {}
-  let statusContext: ExtensionContext | undefined
   const nodes = () => (globalThis as Record<symbol, Map<string, MemoryNode>>)[registry]
-  const isPrimaryTui = (ctx: ExtensionContext) =>
-    active &&
-    ctx.mode === 'tui' &&
-    ctx.hasUI &&
-    typeof ctx.ui?.setStatus === 'function' &&
-    binding !== undefined &&
-    ctx.sessionManager === binding.manager &&
-    binding.manager.getSessionId() === binding.sessionId &&
-    pinned === binding.node &&
-    binding.node.healthy() &&
-    binding.abi.live() &&
-    binding.abi.isPrimarySession(ctx)
-  const clearStatus = () => {
-    const ctx = statusContext
-    statusContext = undefined
-    if (!ctx?.ui || statusOwners.get(ctx.ui) !== statusOwner) return
-    statusOwners.delete(ctx.ui)
-    if (typeof ctx.ui.setStatus === 'function') ctx.ui.setStatus('mahiro-memory', undefined)
-  }
-  const publishStatus = (
-    ctx: ExtensionContext,
-    mode: { trigger: ReflectionTrigger; stepCount: number },
-    steps?: number,
-  ) => {
-    if (!isPrimaryTui(ctx)) return
-    if (statusContext?.ui !== ctx.ui) clearStatus()
-    statusOwners.set(ctx.ui, statusOwner)
-    statusContext = ctx
-    ctx.ui.setStatus('mahiro-memory', formatReflectionStatus(mode, steps))
-  }
-  const notifyFailure = (ctx: ExtensionContext, kind: MemoryFailureKind) => {
-    if (!active || !isPrimaryTui(ctx)) return
-    const message = failureNotices.report(ctx.sessionManager.getSessionId(), kind)
-    if (message && typeof ctx.ui.notify === 'function') ctx.ui.notify(message, 'warning')
-  }
-  const clearFailureNotice = (ctx: ExtensionContext) => {
-    if (!isPrimaryTui(ctx)) return
-    failureNotices.clear(ctx.sessionManager.getSessionId())
-  }
-  const publishInitialStatus = (ctx: ExtensionContext) => {
-    if (!isPrimaryTui(ctx) || !binding) return
-    try {
-      const { abi, root, sessionId } = binding
-      const tool = pi.getAllTools().find((entry) => entry.name === 'agent_memory_read')
-      if (!tool || !abi.trustedTool(tool)) return
-      const access = abi.assertAccess(tool, ctx, root, 'read')
-      if (access.kind !== 'primary') return
-      const configPath = join(root, 'config.json')
-      abi.assertTargets(tool, ctx, root, 'read', [configPath])
-      const rawConfig = JSON.parse(readFileSync(configPath, 'utf8'))
-      if (!rawConfig || typeof rawConfig !== 'object' || typeof rawConfig.automatic !== 'boolean') return
-      const mode = reflectionPolicy(rawConfig)
-      if (mode.trigger !== 'step-count') {
-        publishStatus(ctx, mode)
-        return
-      }
-      let steps = 0
-      try {
-        const cwd = realpathSync(ctx.cwd)
-        const projects = Array.isArray(rawConfig.projects) ? rawConfig.projects : []
-        const project = resolveProjectSlug(cwd, projects)
-        const ledgerPath = join(root, '.memory.json')
-        const episodesDir = join(root, '.episodes')
-        abi.assertTargets(tool, ctx, root, 'read', [ledgerPath, episodesDir])
-        const ledger = JSON.parse(readFileSync(ledgerPath, 'utf8'))
-        const reviewed = new Set<string>(Array.isArray(ledger?.reviewed) ? ledger.reviewed : [])
-        const forgotten = new Set<string>(
-          Array.isArray(ledger?.forgottenSources)
-            ? ledger.forgottenSources
-                .filter((entry: { project?: unknown }) => entry?.project === project)
-                .map((entry: { source?: unknown }) => String(entry?.source ?? ''))
-            : [],
-        )
-        const names = readdirSync(episodesDir)
-          .filter((name) => /^[a-f0-9]{64}\.json$/.test(name))
-          .sort()
-        if (names.length <= 256) {
-          const targets = names.map((name) => join(episodesDir, name))
-          for (let start = 0; start < targets.length; start += 32)
-            abi.assertTargets(tool, ctx, root, 'read', targets.slice(start, start + 32))
-          for (const name of names) {
-            const id = name.slice(0, -5)
-            if (reviewed.has(id) || forgotten.has(id)) continue
-            const ep = JSON.parse(readFileSync(join(episodesDir, name), 'utf8'))
-            if (ep?.id === id && ep?.project === project && ep?.session === sessionId && !('kind' in ep)) {
-              const credit =
-                typeof ep.assistantSteps === 'number' &&
-                Number.isSafeInteger(ep.assistantSteps) &&
-                ep.assistantSteps >= 1
-                  ? ep.assistantSteps
-                  : 0
-              steps += credit
-            }
-          }
-        }
-        if (reflection.project === null && !reflection.drain) {
-          reflection.project = project
-          reflection.steps = steps
-        }
-      } catch {
-        steps = 0
-      }
-      publishStatus(ctx, mode, steps)
-    } catch {
-      // Absent/unconfigured/unattested store leaves status unset; startup provisions nothing.
-    }
-  }
-  const closeViewer = async (): Promise<boolean> => {
-    const opening = viewerOpening
-    if (opening) {
-      viewerOpening = undefined
-      opening.abort.abort()
-      viewerSerial++
-      await opening.done
-    }
-    return Boolean(opening)
-  }
+  const {
+    isPrimaryUi,
+    clearStatus,
+    publishStatusText,
+    publishStatus,
+    notifyFailure,
+    clearFailureNotice,
+    clearAllFailureNotices,
+    publishInitialStatus,
+  } = createStatusPublisher({
+    pi,
+    isActive: () => active,
+    getBinding: () => binding,
+    getPinned: () => pinned,
+    reflection,
+  })
   const retire = (): Promise<void> => {
     // Even an already-draining terminal transition revokes pending tree/start rebinds.
     bindingSerial++
     treeResume = undefined
-    failureNotices.clear()
+    clearAllFailureNotices()
     clearStatus()
     if (retirement) return retirement
     const viewerDrain = closeViewer()
@@ -550,6 +380,29 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
       unregister?.()
     })()
     return retirement
+  }
+  const gracefulRetire = (): Promise<void> => {
+    // Preserve synchronous tree-rebind revocation on every terminal event.
+    bindingSerial++
+    treeResume = undefined
+    if (retirement) return retirement
+    if (gracefulRetirement) return gracefulRetirement
+    const inFlight = job?.phase === 'integrating' ? job.integrating : undefined
+    if (!inFlight) return retire()
+    retiringGracefully = true
+    admissionSerial++
+    launchFence++
+    job?.cancel()
+    gracefulRetirement = (async () => {
+      try {
+        await inFlight.catch(() => {})
+      } finally {
+        retiringGracefully = false
+        gracefulRetirement = undefined
+      }
+      await retire()
+    })()
+    return gracefulRetirement
   }
   const bind = (node: MemoryNode, ctx: ExtensionContext) => {
     const abi = node.managedMemory
@@ -819,588 +672,30 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
     if (!verdict.ok) throw memoryFailure('branch', 'Native memory branch changed')
     return captured
   }
-  const capacityDiagnostic = async (ctx: ExtensionContext, signal?: AbortSignal) => {
-    signal?.throwIfAborted()
-    ctx.signal?.throwIfAborted()
-    if (!ctx.isIdle() || starting || job || draft)
-      throw Error('Idle ABI2 primary capacity diagnostic required')
-    const leaf = ctx.sessionManager.getLeafId()
-    const f = owner(ctx, 'agent_memory_manage', 'read', signal ?? ctx.signal)
-    const current = f.context.current
-    f.context.current = (targets) => {
-      signal?.throwIfAborted()
-      ctx.signal?.throwIfAborted()
-      return (
-        ctx.isIdle() &&
-        !starting &&
-        !job &&
-        !draft &&
-        ctx.sessionManager.getLeafId() === leaf &&
-        current(targets)
-      )
-    }
-    assertCurrent(f.context)
-    await f.abi.authorize(f.tool, ctx, f.root, 'read')
-    assertCurrent(f.context)
-    if (f.access.kind !== 'primary' || !f.abi.isPrimarySession(ctx))
-      throw Error('Primary capacity diagnostic required')
-    // This fallback diagnoses private metadata capacity. It does not walk the
-    // session branch. The child still rechecks config/HEAD and every private
-    // metadata target under current authority.
-    const result = await f.engine.request('capacityDiagnostic', {}, f.context)
-    assertCurrent(f.context)
-    return result
-  }
-  const budgetDiagnostic = async (ctx: ExtensionContext, signal?: AbortSignal) => {
-    signal?.throwIfAborted()
-    ctx.signal?.throwIfAborted()
-    const leaf = ctx.sessionManager.getLeafId()
-    const f = owner(ctx, 'agent_memory_manage', 'read', signal ?? ctx.signal)
-    const current = f.context.current
-    f.context.current = (targets) => ctx.sessionManager.getLeafId() === leaf && current(targets)
-    assertCurrent(f.context)
-    await f.abi.authorize(f.tool, ctx, f.root, 'read')
-    assertCurrent(f.context)
-    if (f.access.kind !== 'primary' || !f.abi.isPrimarySession(ctx))
-      throw Error('Primary budget diagnostic required')
-    const before = await f.barrier()
-    const preflight = await f.engine.request('upgradePreflight', {}, f.context)
-    const policyOperation = await memoryPolicyStatus(f.engine, f.context, preflight.pendingOperations)
-    const after = await f.barrier()
-    const final = await f.engine.request('upgradePreflight', {}, f.context)
-    if (
-      before.configHash !== after.configHash ||
-      before.configHash !== preflight.configHash ||
-      preflight.configHash !== final.configHash ||
-      preflight.revision !== final.revision ||
-      JSON.stringify(preflight.pendingOperations) !== JSON.stringify(final.pendingOperations)
-    )
-      throw memoryFailure('CAS', 'Budget diagnostic state changed')
-    assertCurrent(f.context)
-    return {
-      kind: 'abi2-budget-recovery-diagnostic' as const,
-      revision: preflight.revision,
-      configHash: preflight.configHash,
-      configuredBudget: {
-        coreBytes: before.config.coreBytes,
-        indexBytes: before.config.indexBytes,
-        fileBytes: before.config.fileBytes,
-        totalBytes: before.config.totalBytes,
-      },
-      pendingOperations: preflight.pendingOperations.map((operation) => ({
-        ...operation,
-        // Process-local observation only: never lock ownership or release authority.
-        processLocalExecutor: executorDrained(f.root, operation.id, operation.digest)
-          ? ('drained' as const)
-          : ('unavailable' as const),
-      })),
-      policyOperation,
-      association: 'sequential-non-atomic' as const,
-      configuredHealth: 'uncertified' as const,
-    }
-  }
-  const retainedDraftPreview = async (ctx: ExtensionContext, signal?: AbortSignal) => {
-    signal?.throwIfAborted()
-    ctx.signal?.throwIfAborted()
-    if (!ctx.isIdle() || starting || job || draft)
-      throw Error('Idle ABI2 primary retained draft preview required')
-    const leaf = ctx.sessionManager.getLeafId()
-    const f = owner(ctx, 'agent_memory_manage', 'read', signal ?? ctx.signal)
-    const current = f.context.current
-    f.context.current = (targets) => {
-      signal?.throwIfAborted()
-      ctx.signal?.throwIfAborted()
-      return (
-        ctx.isIdle() &&
-        !starting &&
-        !job &&
-        !draft &&
-        ctx.sessionManager.getLeafId() === leaf &&
-        current(targets)
-      )
-    }
-    assertCurrent(f.context)
-    await f.abi.authorize(f.tool, ctx, f.root, 'read')
-    assertCurrent(f.context)
-    if (f.access.kind !== 'primary' || !f.abi.isPrimarySession(ctx))
-      throw Error('Primary retained draft preview required')
-    // Classification only. It does not archive, unlink, or prove another controller is idle.
-    const result = await f.engine.request('retainedDraftPreview', {}, f.context)
-    assertCurrent(f.context)
-    return result
-  }
-  const captureInvocation = async (ctx: ExtensionContext, combined = false) => {
-    if (!ctx.isIdle() || starting || job || draft)
-      throw Error('Idle ABI2 primary invocation context required')
-    const exactBranch = await branch(ctx)
-    const token = epoch
-    const ownBinding = binding
-    const f = await resolve(ctx, 'agent_memory_manage', 'read', ctx.signal)
-    if (f.access.kind !== 'primary' || !f.abi.isPrimarySession(ctx) || !ownBinding || ownBinding !== binding)
-      throw Error('Primary invocation context required')
-    const status = await f.request('status', {})
-    const palaceReply = combined
-      ? await f.request('palaceStructure', { project: f.project, expectedConfigHash: f.configHash })
-      : undefined
-    const receipt = projectionReceipt
-    let usage: unknown
-    let systemPrompt: unknown
-    try {
-      usage = ctx.getContextUsage()
-    } catch {
-      usage = undefined
-    }
-    try {
-      systemPrompt = ctx.getSystemPrompt()
-    } catch {
-      systemPrompt = undefined
-    }
-    if (!sameSessionAnchor(ctx, exactBranch))
-      throw memoryFailure('branch', 'Invocation context changed during capture')
-    const finalStatus = combined ? await f.request('status', {}) : undefined
-    const finalConfig = await f.barrier()
-    if (finalStatus && finalStatus.revision !== status.revision)
-      throw memoryFailure('CAS', 'Palace revision mismatch during capture')
-    if (finalConfig.configHash !== f.configHash)
-      throw memoryFailure('CAS', 'Invocation configuration changed during capture')
-    if (
-      token !== epoch ||
-      ownBinding !== binding ||
-      !ctx.isIdle() ||
-      starting ||
-      job ||
-      draft ||
-      !sameSessionAnchor(ctx, exactBranch)
-    )
-      throw memoryFailure('branch', 'Invocation context changed during capture')
-    assertCurrent(f.context)
-    const projection =
-      receipt &&
-      receipt.binding === ownBinding &&
-      receipt.token === token &&
-      receipt.project === f.project &&
-      receipt.configHash === f.configHash
-        ? {
-            revision: receipt.revision,
-            configHash: receipt.configHash,
-            capturedAt: receipt.capturedAt,
-            emittedBlockUtf8Bytes: receipt.emittedBlockUtf8Bytes,
-          }
-        : undefined
-    const context = buildMemoryInvocationContext({
-      revision: status.revision,
-      configHash: f.configHash,
-      model: ctx.model,
-      usage,
-      systemPrompt,
-      projection,
-    })
-    if (combined) {
-      if (!palaceReply) throw Error('Palace diagnostic unavailable')
-      return buildPalaceDiagnostic(context, palaceReply)
-    }
-    return context
-  }
-  const knowledgeHistory = async (ctx: ExtensionContext, offset: number) => {
-    if (!ctx.isIdle() || starting || job || draft) throw Error('Idle ABI2 primary history required')
-    const exactBranch = await branch(ctx)
-    const token = epoch
-    const ownBinding = binding
-    const serial = admissionSerial
-    const f = await resolve(ctx, 'agent_memory_manage', 'read', ctx.signal)
-    if (f.access.kind !== 'primary' || !f.abi.isPrimarySession(ctx) || !ownBinding || ownBinding !== binding)
-      throw Error('Primary history required')
-    const current = f.context.current
-    f.context.current = (targets) => serial === admissionSerial && current(targets)
-    const status = await f.request('status', {})
-    const result = await f.request('knowledgeHistory', {
-      project: f.project,
-      expectedRevision: status.revision,
-      expectedConfigHash: f.configHash,
-      offset,
-    })
-    const finalStatus = await f.request('status', {})
-    const finalConfig = await f.barrier()
-    if (finalStatus.revision !== status.revision || finalConfig.configHash !== f.configHash)
-      throw memoryFailure('CAS', 'History binding changed')
-    if (
-      token !== epoch ||
-      ownBinding !== binding ||
-      !ctx.isIdle() ||
-      starting ||
-      job ||
-      draft ||
-      !sameSessionAnchor(ctx, exactBranch)
-    )
-      throw memoryFailure('branch', 'History invocation changed')
-    assertCurrent(f.context)
-    return result
-  }
-  const capturePalaceViewer = async (
-    ctx: ExtensionContext,
-    signal: AbortSignal,
-  ): Promise<PalaceViewerCapture> => {
-    if (signal.aborted || !ctx.isIdle() || starting || job || draft)
-      throw Error('Idle ABI2 primary Palace viewer required')
-    const exactBranch = await branch(ctx)
-    const token = epoch
-    const ownBinding = binding
-    const serial = admissionSerial
-    const f = await resolve(ctx, 'agent_memory_manage', 'read', signal)
-    if (f.access.kind !== 'primary' || !f.abi.isPrimarySession(ctx) || !ownBinding || ownBinding !== binding)
-      throw Error('Primary Palace viewer required')
-    const current = f.context.current
-    f.context.current = (targets) => !signal.aborted && serial === admissionSerial && current(targets)
-    const status = await f.request('status', {})
-    const palace = await f.request('palaceStructure', {
-      project: f.project,
-      expectedConfigHash: f.configHash,
-    })
-    let history: KnowledgeHistory | undefined
-    try {
-      history = await f.request('knowledgeHistory', {
-        project: f.project,
-        expectedRevision: status.revision,
-        expectedConfigHash: f.configHash,
-        offset: 0,
-      })
-    } catch (error) {
-      if (memoryFailureCode(error).readInvalidation !== 'forgetting') throw error
-    }
-    const receipt = projectionReceipt
-    let usage: unknown
-    let systemPrompt: unknown
-    try {
-      usage = ctx.getContextUsage()
-    } catch {
-      usage = undefined
-    }
-    try {
-      systemPrompt = ctx.getSystemPrompt()
-    } catch {
-      systemPrompt = undefined
-    }
-    const files: import('./palace-structure.ts').PalaceStructureFile[] = []
-    let offset = 0
-    while (true) {
-      const page = await f.request('palaceExport', {
-        project: f.project,
-        expectedRevision: status.revision,
-        expectedConfigHash: f.configHash,
-        offset,
-      })
-      if (
-        page.revision !== status.revision ||
-        page.configHash !== f.configHash ||
-        !page.files ||
-        page.total < files.length + page.files.length ||
-        (page.files.length === 0 && page.nextOffset !== undefined)
-      )
-        throw Error('Palace export metadata mismatch')
-      files.push(...page.files)
-      if (page.nextOffset === undefined) {
-        if (files.length !== page.total) throw Error('Palace export incomplete')
-        break
-      }
-      if (page.nextOffset !== files.length) throw Error('Palace export page mismatch')
-      offset = page.nextOffset
-    }
-    for (const [index, file] of files.entries()) {
-      let characterOffset = 0
-      let hash: string | undefined
-      let totalCharacters: number | undefined
-      const parts: string[] = []
-      while (true) {
-        const page = await f.request('palaceExport', {
-          project: f.project,
-          expectedRevision: status.revision,
-          expectedConfigHash: f.configHash,
-          offset: index,
-          path: file.path,
-          characterOffset,
-        })
-        if (
-          page.revision !== status.revision ||
-          page.configHash !== f.configHash ||
-          page.path !== file.path ||
-          typeof page.text !== 'string' ||
-          !page.hash ||
-          page.totalCharacters === undefined ||
-          (hash !== undefined && hash !== page.hash) ||
-          (totalCharacters !== undefined && totalCharacters !== page.totalCharacters)
-        )
-          throw Error('Palace export body mismatch')
-        hash = page.hash
-        totalCharacters = page.totalCharacters
-        parts.push(page.text)
-        if (page.nextCharacterOffset === undefined) {
-          if (characterOffset + [...page.text].length !== totalCharacters)
-            throw Error('Palace export body incomplete')
-          break
-        }
-        if (page.nextCharacterOffset !== characterOffset + [...page.text].length)
-          throw Error('Palace export body page mismatch')
-        characterOffset = page.nextCharacterOffset
-      }
-      const body = parts.join('')
-      if (bytes(body) !== file.bytes) throw Error('Palace export body byte mismatch')
-      file.body = body
-      file.bodyTruncated = false
-    }
-    const finalStatus = await f.request('status', {})
-    const finalConfig = await f.barrier()
-    if (finalStatus.revision !== status.revision || finalConfig.configHash !== f.configHash)
-      throw memoryFailure('CAS', 'Palace viewer binding changed during capture')
-    if (
-      signal.aborted ||
-      token !== epoch ||
-      serial !== admissionSerial ||
-      ownBinding !== binding ||
-      !ctx.isIdle() ||
-      starting ||
-      job ||
-      draft ||
-      !sameSessionAnchor(ctx, exactBranch)
-    )
-      throw memoryFailure('branch', 'Palace viewer invocation changed during capture')
-    assertCurrent(f.context)
-    const projection =
-      receipt &&
-      receipt.binding === ownBinding &&
-      receipt.token === token &&
-      receipt.project === f.project &&
-      receipt.configHash === f.configHash
-        ? {
-            revision: receipt.revision,
-            configHash: receipt.configHash,
-            capturedAt: receipt.capturedAt,
-            emittedBlockUtf8Bytes: receipt.emittedBlockUtf8Bytes,
-          }
-        : undefined
-    const context = buildMemoryInvocationContext({
-      revision: status.revision,
-      configHash: f.configHash,
-      model: ctx.model,
-      usage,
-      systemPrompt,
-      projection,
-    })
-    const diagnostic = buildPalaceDiagnostic(context, palace)
-    const handoff: PalaceRenderInput = history
-      ? buildPalaceHandoff({ diagnostic, history, expiresAt: new Date(Date.now() + 600000) })
-      : { diagnostic, historyUnavailable: true }
-    return {
-      handoff,
-      token,
-      binding: ownBinding,
-      admission: serial,
-      branch: exactBranch,
-      project: f.project,
-      revision: status.revision,
-      configHash: f.configHash,
-      structureDigest: palace.structureDigest,
-      snapshotDigest: palace.snapshotDigest,
-      historyJson: history ? JSON.stringify(history) : undefined,
-      files,
-    }
-  }
-  const validatePalaceViewer = async (
-    ctx: ExtensionContext,
-    capture: PalaceViewerCapture,
-    signal: AbortSignal,
-    currentViewer: () => boolean,
-  ): Promise<boolean> => {
-    const locallyCurrent = () =>
-      currentViewer() &&
-      !signal.aborted &&
-      active &&
-      capture.token === epoch &&
-      capture.binding === binding &&
-      capture.admission === admissionSerial &&
-      ctx.isIdle() &&
-      !starting &&
-      !job &&
-      !draft
-    if (!locallyCurrent()) return false
-    try {
-      const f = await resolve(ctx, 'agent_memory_manage', 'read', signal)
-      if (
-        f.access.kind !== 'primary' ||
-        !f.abi.isPrimarySession(ctx) ||
-        f.project !== capture.project ||
-        f.configHash !== capture.configHash ||
-        !locallyCurrent()
-      )
-        return false
-      const original = f.context.current
-      f.context.current = (targets) => locallyCurrent() && original(targets)
-      const status = await f.request('status', {})
-      if (status.revision !== capture.revision) return false
-      const palace = await f.request('palaceStructure', {
-        project: capture.project,
-        expectedConfigHash: capture.configHash,
-      })
-      if (
-        palace.revision !== capture.revision ||
-        palace.structureDigest !== capture.structureDigest ||
-        palace.snapshotDigest !== capture.snapshotDigest
-      )
-        return false
-      let history: KnowledgeHistory | undefined
-      try {
-        history = await f.request('knowledgeHistory', {
-          project: capture.project,
-          expectedRevision: capture.revision,
-          expectedConfigHash: capture.configHash,
-          offset: 0,
-        })
-      } catch (error) {
-        if (capture.historyJson !== undefined || memoryFailureCode(error).readInvalidation !== 'forgetting')
-          return false
-      }
-      if ((history ? JSON.stringify(history) : undefined) !== capture.historyJson) return false
-      const files: import('./palace-structure.ts').PalaceStructureFile[] = []
-      let offset = 0
-      while (true) {
-        const page = await f.request('palaceExport', {
-          project: capture.project,
-          expectedRevision: capture.revision,
-          expectedConfigHash: capture.configHash,
-          offset,
-        })
-        if (!page.files || page.revision !== capture.revision || page.configHash !== capture.configHash)
-          return false
-        files.push(...page.files)
-        if (page.nextOffset === undefined) {
-          if (files.length !== page.total) return false
-          break
-        }
-        if (page.nextOffset !== files.length) return false
-        offset = page.nextOffset
-      }
-      if (
-        JSON.stringify(files) !==
-        JSON.stringify(capture.files.map(({ body, bodyTruncated, ...file }) => file))
-      )
-        return false
-      const finalStatus = await f.request('status', {})
-      const finalConfig = await f.barrier()
-      if (
-        finalStatus.revision !== capture.revision ||
-        finalConfig.configHash !== capture.configHash ||
-        !sameSessionAnchor(ctx, capture.branch) ||
-        !locallyCurrent()
-      )
-        return false
-      assertCurrent(f.context)
-      return true
-    } catch {
-      return false
-    }
-  }
-  const openPalaceViewer = async (ctx: ExtensionContext) => {
-    if (ctx.mode !== 'tui' || !ctx.hasUI) throw Error('TUI Palace viewer required')
-    if (viewerOpening) throw Error('Palace viewer export already active')
-    let finishOpening!: () => void
-    const abort = new AbortController()
-    const opening: PalaceViewerOpening = {
-      abort,
-      done: new Promise<void>((resolve) => {
-        finishOpening = resolve
-      }),
-      finish: () => finishOpening(),
-    }
-    viewerOpening = opening
-    try {
+  const { capacityDiagnostic, budgetDiagnostic, retainedDraftPreview } = createDiagnosticsCoordinator({
+    isBusy: () => Boolean(starting || job || draft),
+    owner,
+  })
+  const {
+    isOpening: isViewerOpening,
+    closeViewer,
+    captureInvocation,
+    knowledgeHistory,
+    openPalaceViewer,
+  } = createPalaceViewerCoordinator({
+    config,
+    isActive: () => active,
+    getEpoch: () => epoch,
+    getBinding: () => binding,
+    getAdmissionSerial: () => admissionSerial,
+    isBusy: () => Boolean(starting || job || draft),
+    getProjectionReceipt: () => projectionReceipt,
+    cancelJob: () => {
       job?.cancel()
-      const serial = ++viewerSerial
-      const capture = await capturePalaceViewer(ctx, abort.signal)
-      const readLearnedSkills = await createLearnedSkillReader(ctx)
-      const learnedSkills = readLearnedSkills?.()
-      const learnedSnapshot = learnedSkills?.length ? JSON.stringify(learnedSkills) : undefined
-      const handoff = {
-        ...capture.handoff,
-        learnedSkills,
-        diagnostic: {
-          ...capture.handoff.diagnostic,
-          structure: {
-            ...capture.handoff.diagnostic.structure,
-            files: capture.files,
-            output: {
-              total: capture.files.length,
-              returned: capture.files.length,
-              omitted: 0,
-              truncated: false,
-            },
-          },
-        },
-      }
-      const html = renderAbi2PalacePage(handoff)
-      const ready = await validatePalaceViewer(
-        ctx,
-        capture,
-        abort.signal,
-        () => viewerOpening === opening && serial === viewerSerial,
-      )
-      if (!ready || viewerOpening !== opening || abort.signal.aborted || serial !== viewerSerial)
-        throw Error('Palace viewer export admission changed')
-      const filePath = join(dirname(capture.binding.root), 'viewers', `memory-${capture.project}.html`)
-      const currentExport = () =>
-        viewerOpening === opening &&
-        serial === viewerSerial &&
-        !abort.signal.aborted &&
-        active &&
-        capture.token === epoch &&
-        capture.binding === binding &&
-        capture.admission === admissionSerial &&
-        ctx.isIdle() &&
-        !starting &&
-        !job &&
-        !draft &&
-        sameSessionAnchor(ctx, capture.branch) &&
-        (learnedSnapshot === undefined || JSON.stringify(readLearnedSkills?.()) === learnedSnapshot)
-      await atomicPrivate(
-        filePath,
-        html,
-        async () => {
-          if (
-            !(await validatePalaceViewer(
-              ctx,
-              capture,
-              abort.signal,
-              () => viewerOpening === opening && serial === viewerSerial,
-            ))
-          )
-            throw Error('Palace export changed before publication')
-        },
-        currentExport,
-      )
-      // The exported path persists until replaced by a later export or removed by its owner.
-      // Closing or retirement cannot revoke copies already read or saved elsewhere.
-      // A close during the post-rename directory sync suppresses browser opening.
-      if (currentExport()) {
-        try {
-          void Promise.resolve(
-            config.openBrowser ? config.openBrowser(filePath, filePath) : openSystemBrowser(filePath),
-          ).catch(() => {})
-        } catch {}
-      }
-      return {
-        version: 1 as const,
-        kind: 'abi2-palace-html-snapshot' as const,
-        filePath,
-        captureId: capture.handoff.diagnostic.captureId,
-        revision: capture.revision,
-        immutable: true as const,
-        atomic: false as const,
-        replay: 'unsupported' as const,
-        persistent: true as const,
-      }
-    } finally {
-      if (viewerOpening === opening) viewerOpening = undefined
-      opening.finish()
-    }
-  }
+    },
+    branch,
+    resolve,
+  })
   const startWriter = async (
     ctx: ExtensionContext,
     assignment?: string,
@@ -1410,6 +705,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
     const token = launch?.token ?? epoch
     const serial = launch?.serial ?? admissionSerial
     const stale = () =>
+      retiringGracefully ||
       token !== epoch ||
       serial !== admissionSerial ||
       (launch !== undefined && !reflectionLaunchLive(ctx, launch))
@@ -1432,11 +728,14 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         throw Error('Primary writer launch required')
       const { config } = await f.barrier()
       if (assignment === undefined && !config.automatic) return { skipped: 'automatic-off' }
+      const writerProject = launch?.targetProject ?? f.project
+      if (writerProject !== f.project && !config.projects.some((entry) => entry.id === writerProject))
+        return { skipped: 'unmapped-project' as const }
       if (delivery && (delivery.length < 1 || delivery.length > reflectionDeliveryLimit))
         throw Error('Invalid episode delivery')
       const episodes = delivery
-        ? await f.request('selectEpisodes', { project: f.project, ids: [...delivery] })
-        : await f.request('episodes', { project: f.project })
+        ? await f.request('selectEpisodes', { project: writerProject, ids: [...delivery] })
+        : await f.request('episodes', { project: writerProject })
       if (delivery && !episodes.length) return { skipped: 'selection-empty' }
       if (assignment === undefined && !delivery && !episodes.length)
         return { skipped: 'no-unreviewed-episodes' }
@@ -1452,7 +751,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
       const prefix = await branch(ctx)
       const startedAt = Date.now()
       const created = await f.request('create', {
-        project: f.project,
+        project: writerProject,
         ttlMs: writerLifetimeMs + publicationReserveMs,
       })
       const value: EngineWorkerValue = {
@@ -1460,7 +759,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         engine: f.engine,
         admission: f.context.admission,
         root: f.root,
-        project: f.project,
+        project: writerProject,
         view: created.view,
         base: created.base,
         configHash: f.configHash,
@@ -1471,6 +770,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         },
       }
       const attempt = createAttempt(episodes.length, value.deadline)
+      const latestProject = f.project
       latestAttempt = {
         value: attempt,
         matches: (context, configHash, project) =>
@@ -1479,7 +779,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
           pinned === f.node &&
           context.sessionManager === ctx.sessionManager &&
           configHash === value.configHash &&
-          project === value.project,
+          project === latestProject,
       }
       let revoke: (() => void) | undefined
       let timer: NodeJS.Timeout | undefined
@@ -1501,7 +801,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
       const identityLive = () =>
         active &&
         token === epoch &&
-        serial === admissionSerial &&
+        (own.phase === 'integrating' || serial === admissionSerial) &&
         pinned === f.node &&
         nodes()?.get(ctx.sessionManager.getSessionId()) === f.node &&
         f.node.managedMemory === f.abi &&
@@ -1554,7 +854,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
                 !writerRecordCompleted(record, value.ready))
           )
             return false
-          return f.context.current(targets) === true
+          return current(targets) === true
         },
       }
       const dataBarrier = async () => {
@@ -1599,6 +899,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
           const id = own.id
           own.stop()
           if (id) service.abort(id)
+          if (ctx.mode === 'rpc' && token === epoch) publishInitialStatus(ctx)
         },
         finish: () =>
           lifetime.track(async () => {
@@ -1612,6 +913,10 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
             }
             attempt.timing.freeze()
             own.phase = 'integrating' // reserve adoption synchronously before any await
+            let doneIntegrating!: () => void
+            own.integrating = new Promise<void>((resolveDone) => {
+              doneIntegrating = resolveDone
+            })
             publicationDeadline = Math.min(
               value.deadline + publicationReserveMs,
               Date.now() + publicationReserveMs,
@@ -1666,7 +971,14 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
               // A joined pre-staging claim and a never-published prepare are distinct proofs.
               try {
                 if (active && token === epoch && binding === writerBinding) {
-                  const cleanup = await resolve(ctx, 'agent_memory_manage', 'write')
+                  const cleanup = await resolve(
+                    ctx,
+                    'agent_memory_manage',
+                    'write',
+                    undefined,
+                    undefined,
+                    false,
+                  )
                   const cleanupCurrent = cleanup.context.current
                   cleanup.context.current = (targets) =>
                     token === epoch &&
@@ -1684,7 +996,9 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
                 // Lost authority/CAS/channel/operation evidence remains unknown, never replayed.
               }
             } finally {
+              own.integrating = undefined
               own.stop()
+              doneIntegrating()
             }
             if (
               integrated &&
@@ -1694,7 +1008,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
               reflection.drain?.id === drainId
             ) {
               const session = episodes.find((episode) => typeof episode.session === 'string')?.session
-              if (session && reflectionLaunchLive(ctx, launch)) {
+              if (writerProject === f.project && session && reflectionLaunchLive(ctx, launch)) {
                 try {
                   const credit = await f.request('episodeCredit', { project: f.project, session })
                   if (reflectionLaunchLive(ctx, launch)) reflection.steps = credit.steps
@@ -1713,7 +1027,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
             if (integrated && episodes.length) {
               await f.request('manage', { action: 'cleanup-episodes', project: f.project }).catch(() => {})
             }
-            if (integrated && isPrimaryTui(ctx)) {
+            if (integrated && isPrimaryUi(ctx)) {
               try {
                 const { config } = await f.barrier()
                 const mode = reflectionPolicy(config)
@@ -1730,6 +1044,8 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
               } catch {
                 // Status refresh after writer integration is best-effort.
               }
+            } else if (!integrated && ctx.mode === 'rpc' && token === epoch) {
+              publishInitialStatus(ctx)
             }
           }),
       }
@@ -1769,15 +1085,17 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
             task:
               assignment ??
               'Maintain durable knowledge from these observed episodes; do not transcribe them into instructions.',
-            project: f.project,
+            project: writerProject,
             baseRevision: value.base,
             episodes,
             evidence: 'observed-native-unverified; user role/source is not authenticated human identity',
           }),
           {
             description: assignment
-              ? `Reflect memory (${f.project})`
-              : `Curate memory (${episodes.length} episode${episodes.length === 1 ? '' : 's'})`,
+              ? `Reflect memory (${writerProject})`
+              : writerProject !== f.project
+                ? `Curate memory (${writerProject}, ${episodes.length} episode${episodes.length === 1 ? '' : 's'})`
+                : `Curate memory (${episodes.length} episode${episodes.length === 1 ? '' : 's'})`,
             model: resolvedRoute.model,
             thinkingLevel: resolvedRoute.thinking,
             foreground: false,
@@ -1798,6 +1116,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         attempt.bind(() => service.getRecord(own.id!))
         revoke = f.abi.bindWorker(f.tool, ctx, f.root, own.id, value, identityLive)
         own.phase = 'running'
+        if (ctx.mode === 'rpc') publishStatusText(ctx, 'Mem · reflecting')
         void own.finish()
         return { job: own.id, status: 'native-dispatched', providerProof: false }
       } catch (error) {
@@ -1809,8 +1128,9 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
     }
   }
   launchReflection = async (ctx, ids, boundFence = launchFence) => {
-    if (!ids.length || reflectionLaunching || starting || job || !reflection.drain || !reflectionFence) return
-    if (boundFence !== launchFence || !adoptReflectionAdmission(ctx)) return
+    if (!ids.length || reflectionLaunching || starting || job || !reflection.drain || !reflectionFence)
+      return false
+    if (boundFence !== launchFence || !adoptReflectionAdmission(ctx)) return false
     const launch: ReflectionLaunch = {
       token: epoch,
       serial: admissionSerial,
@@ -1819,13 +1139,14 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
       generation: pinned?.generation,
       manager: ctx.sessionManager,
       drainId: reflection.drain.id,
+      targetProject: reflection.drain.targetProject,
     }
-    if (!reflectionLaunchLive(ctx, launch)) return
+    if (!reflectionLaunchLive(ctx, launch)) return false
     reflectionLaunching = true
     try {
       let batch = ids
       for (let jobs = 0; batch.length && jobs < 64; jobs++) {
-        if (!reflectionLaunchLive(ctx, launch)) return
+        if (!reflectionLaunchLive(ctx, launch)) return false
         let resolved: Awaited<ReturnType<typeof resolve>>
         let automatic = false
         try {
@@ -1836,9 +1157,9 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
             retireDrain(launch.drainId)
             if (launch.token === epoch) lastError = 'episode-or-writer-unavailable'
           }
-          return
+          return false
         }
-        if (!reflectionLaunchLive(ctx, launch)) return
+        if (!reflectionLaunchLive(ctx, launch)) return false
         if (
           !automatic ||
           resolved.configHash !== reflectionFence.configHash ||
@@ -1851,36 +1172,59 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
           !resolved.abi.isPrimarySession(ctx)
         ) {
           if (reflectionLaunchLive(ctx, launch)) retireDrain(launch.drainId)
-          return
+          return false
         }
         try {
           const result = await startWriter(ctx, undefined, batch, launch)
-          if (!reflectionLaunchLive(ctx, launch)) return
-          if (result && 'skipped' in result && result.skipped === 'stale-launch') return
+          if (!reflectionLaunchLive(ctx, launch)) return false
+          if (result && 'skipped' in result && result.skipped === 'stale-launch') return false
           if (result && 'skipped' in result && result.skipped === 'selection-empty') {
             batch = completeReflectionDelivery(reflection, launch.drainId, batch, [])
             continue
           }
           if (result && 'skipped' in result) {
             retireDrain(launch.drainId)
-            return
+            return false
           }
-          return
+          return true
         } catch (error) {
-          if (error instanceof Error && error.message === 'Managed memory writer already active') return
+          if (error instanceof Error && error.message === 'Managed memory writer already active')
+            return Boolean(job)
           if (reflectionLaunchLive(ctx, launch)) {
             retireDrain(launch.drainId)
             if (launch.token === epoch) lastError = 'episode-or-writer-unavailable'
           }
-          return
+          return false
         }
       }
       if (batch.length && reflectionLaunchLive(ctx, launch)) retireDrain(launch.drainId)
+      return false
     } finally {
       reflectionLaunching = false
     }
   }
+  const offlineActions = new Set([
+    'offline-reset-inspect',
+    'offline-reset',
+    'offline-inspect',
+    'offline-adopt',
+    'offline-resume',
+    'offline-episode-inspect',
+    'offline-episode-recover',
+    'offline-episode-resume',
+    'offline-draft-inspect',
+    'offline-draft-archive',
+    'offline-draft-resume',
+    'offline-draft-rollback',
+    'offline-draft-park-inspect',
+    'offline-draft-park',
+    'offline-draft-restore-inspect',
+    'offline-draft-restore',
+  ])
   const run = async (name: string, args: unknown, ctx: ExtensionContext, signal?: AbortSignal) => {
+    const requestedAction = name === 'agent_memory_manage' ? actionOf(args) : undefined
+    const isOfflineAction = typeof requestedAction === 'string' && offlineActions.has(requestedAction)
+    if (retiringGracefully && !isOfflineAction) throw Error('Experimental memory unavailable')
     if (
       name === 'agent_memory_manage' &&
       objectShape(args, ['action']) &&
@@ -1924,28 +1268,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
       publishStatus(ctx, reflectionPolicy({ automatic: args.automatic !== false }), 0)
       return initialized
     }
-    if (
-      name === 'agent_memory_manage' &&
-      objectShape(args, ['action', 'target', 'revision', 'offline', 'destruction']) &&
-      [
-        'offline-reset-inspect',
-        'offline-reset',
-        'offline-inspect',
-        'offline-adopt',
-        'offline-resume',
-        'offline-episode-inspect',
-        'offline-episode-recover',
-        'offline-episode-resume',
-        'offline-draft-inspect',
-        'offline-draft-archive',
-        'offline-draft-resume',
-        'offline-draft-rollback',
-        'offline-draft-park-inspect',
-        'offline-draft-park',
-        'offline-draft-restore-inspect',
-        'offline-draft-restore',
-      ].includes(args.action as string)
-    ) {
+    if (isOfflineAction && objectShape(args, ['action', 'target', 'revision', 'offline', 'destruction'])) {
       const reset = args.action === 'offline-reset-inspect' || args.action === 'offline-reset'
       if (
         reset &&
@@ -2019,6 +1342,24 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         }
       }
     }
+    if (
+      name === 'agent_memory_manage' &&
+      objectShape(args, ['action']) &&
+      (args.action === 'cancel' || args.action === 'cleanup') &&
+      Object.keys(args).length === 1
+    ) {
+      const pre = owner(ctx, name, 'write', signal)
+      if (pre.access.kind !== 'primary' || !pre.abi.isPrimarySession(ctx))
+        throw Error('Primary management required')
+      await pre.abi.authorize(pre.tool, ctx, pre.root, 'write', signal)
+      assertCurrent(pre.context)
+      admissionSerial++
+      launchFence++
+      compactionSerial++
+      compacting = undefined
+      pending = undefined
+      job?.cancel()
+    }
     const manageRead = (action: unknown) =>
       action === 'status' || action === 'doctor' || action === 'palace' || action === 'migration-export'
     const requestedRead = name === 'agent_memory_manage' && manageRead(actionOf(args))
@@ -2038,34 +1379,44 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
       explicitInitProjectId,
       !integrateProposal, // Recovery must not change the configuration it certifies.
     )
-    const retirePrimaryUnpublished = async (view: string, stagedFrom?: string) => {
+    const retirePrimaryUnpublished = async (
+      view?: string,
+      stagedFrom?: string,
+      publisher?: MemoryPublisher,
+    ) => {
       try {
+        const settleClaim = Boolean(publisher?.hasInterruptedClaim)
         const cleanup = await resolve(
           ctx,
           'agent_memory_manage',
-          stagedFrom ? 'write' : 'read',
+          stagedFrom || settleClaim ? 'write' : 'read',
           undefined,
           undefined,
-          !stagedFrom,
+          !(stagedFrom || settleClaim),
         )
         if (
-          stagedFrom &&
-          (cleanup.engine !== f.engine ||
-            cleanup.access.kind !== 'primary' ||
-            !cleanup.abi.isPrimarySession(ctx) ||
-            cleanup.project !== f.project ||
-            cleanup.configHash !== f.configHash)
+          cleanup.engine !== f.engine ||
+          cleanup.access.kind !== 'primary' ||
+          !cleanup.abi.isPrimarySession(ctx) ||
+          (stagedFrom && (cleanup.project !== f.project || cleanup.configHash !== f.configHash))
         )
           return
-        await cleanup.engine.retireUnpublished(view, cleanup.context)
-        if (stagedFrom) await cleanup.request('cancel', { view, stagedFrom })
+        if (publisher && (await publisher.settleInterruptedClaim(cleanup.context))) return
+        if (view) {
+          await cleanup.engine.retireUnpublished(view, cleanup.context)
+          if (stagedFrom) await cleanup.request('cancel', { view, stagedFrom })
+        }
       } catch {
-        // Best-effort unpublished prepare retirement; never mask the primary error.
+        // Best-effort unpublished prepare/claim retirement; never mask the primary error.
       }
     }
     if (name === 'agent_memory_reflect') {
       if (!objectShape(args, ['assignment']) || typeof args.assignment !== 'string')
         throw Error('Bounded assignment required')
+      if (f.access.kind === 'primary') {
+        await awaitIntegrating(signal)
+        assertCurrent(f.context)
+      }
       return await startWriter(ctx, args.assignment)
     }
     if (name === 'agent_memory_manage') {
@@ -2131,6 +1482,8 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         throw Error('Migration export unavailable')
       }
       if (args.action === 'init-project' || args.action === 'migrate-v2') {
+        await awaitIntegrating(signal)
+        assertCurrent(f.context)
         job?.cancel()
         if (draft) {
           await f.request('cancel', { view: draft.view }).catch(() => undefined)
@@ -2156,7 +1509,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
           f.config.indexBytes < 8192 ||
           f.config.fileBytes < 262144 ||
           f.config.totalBytes < 8388608
-        if ((canRegister || needsBudgetUpgrade) && !draft && !starting && !viewerOpening) {
+        if ((canRegister || needsBudgetUpgrade) && !draft && !starting && !isViewerOpening()) {
           const currentStatus = await f.request('upgradePreflight', {})
           if (currentStatus.configHash !== f.configHash)
             throw Error('Memory configuration changed during upgrade preflight')
@@ -2208,16 +1561,19 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         if (!('view' in staged)) throw Error('Management draft unavailable')
         let prepared: Awaited<ReturnType<typeof f.request<'prepare'>>>
         let result: Awaited<ReturnType<MemoryPublisher['publish']>>
+        const publisher = new MemoryPublisher(f.engine)
         try {
           prepared = await f.request('prepare', { view: staged.view, reviewed: [] })
           if (!('plan' in prepared)) throw Error('Management revision conflict; proposal retained')
-          result = await new MemoryPublisher(f.engine).publish(prepared.plan, f.context)
+          result = await publisher.publish(prepared.plan, f.context)
         } catch (error) {
-          await retirePrimaryUnpublished(staged.view)
+          await retirePrimaryUnpublished(staged.view, undefined, publisher)
           throw error
         }
-        if (result.stage !== 'reconciled_committed')
+        if (result.stage !== 'reconciled_committed') {
+          await retirePrimaryUnpublished(staged.view, undefined, publisher)
           throw Error('Management publication unavailable; proposal retained')
+        }
         draft = undefined
         const changedPaths = prepared.plan.changes
           .map((change) => change.path)
@@ -2234,6 +1590,8 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         if (!text) throw Error('Bounded remember text required')
         const targetPath = typeof args.path === 'string' ? args.path : 'system/human/notes.md'
         if (!allowedPath(targetPath, f.project)) throw Error('Memory path outside scope')
+        await awaitIntegrating(signal)
+        assertCurrent(f.context)
         job?.cancel()
         if (draft) {
           await f.request('cancel', { view: draft.view }).catch(() => undefined)
@@ -2302,16 +1660,19 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         await f.request('ready', { view: created.view })
         let prepared: Awaited<ReturnType<typeof f.request<'prepare'>>>
         let result: Awaited<ReturnType<MemoryPublisher['publish']>>
+        const publisher = new MemoryPublisher(f.engine)
         try {
           prepared = await f.request('prepare', { view: created.view, reviewed: [], retainIfBlocked: true })
           if (!('plan' in prepared)) return { path: targetPath, ...prepared }
-          result = await new MemoryPublisher(f.engine).publish(prepared.plan, f.context)
+          result = await publisher.publish(prepared.plan, f.context)
         } catch (error) {
-          await retirePrimaryUnpublished(created.view)
+          await retirePrimaryUnpublished(created.view, undefined, publisher)
           throw error
         }
-        if (result.stage !== 'reconciled_committed')
+        if (result.stage !== 'reconciled_committed') {
+          await retirePrimaryUnpublished(created.view, undefined, publisher)
           throw Error('Remember publication unavailable; proposal retained')
+        }
         draft = undefined
         return {
           revision: result.revision,
@@ -2449,6 +1810,8 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
           proposalHash: args.proposalHash,
         })
         if ('alreadyCurrent' in staged) return { ...staged, path: args.path }
+        let result: Awaited<ReturnType<MemoryPublisher['publish']>>
+        const publisher = new MemoryPublisher(f.engine)
         try {
           const prepared = await f.request('prepare', {
             view: staged.view,
@@ -2464,18 +1827,20 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
             )
           )
             throw memoryFailure('CAS', 'Prepared selection differs from the requested file')
-          const result = await new MemoryPublisher(f.engine).publish(prepared.plan, f.context)
-          if (result.stage !== 'reconciled_committed')
-            throw Error('Integration not confirmed; original proposal preserved')
-          return {
-            committed: true,
-            revision: result.revision,
-            path: args.path,
-            contextActivation: 'next-primary-request',
-          }
+          result = await publisher.publish(prepared.plan, f.context)
         } catch (error) {
-          await retirePrimaryUnpublished(staged.view, args.target)
+          await retirePrimaryUnpublished(staged.view, args.target, publisher)
           throw error
+        }
+        if (result.stage !== 'reconciled_committed') {
+          await retirePrimaryUnpublished(staged.view, args.target, publisher)
+          throw Error('Integration not confirmed; original proposal preserved')
+        }
+        return {
+          committed: true,
+          revision: result.revision,
+          path: args.path,
+          contextActivation: 'next-primary-request',
         }
       }
       if (args.action === 'reconcile') {
@@ -2533,6 +1898,10 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
       }
       if (args.action === 'initialize') throw Error('Initialization requires an exclusively absent root')
       if (typeof args.revision !== 'string') throw Error('Expected current memory revision')
+      if (args.action === 'discard' || args.action === 'forget' || args.action === 'rollback') {
+        await awaitIntegrating(signal)
+        assertCurrent(f.context)
+      }
       job?.cancel()
       if (args.action === 'discard' && typeof args.target === 'string')
         return await f.request('discard', {
@@ -2550,9 +1919,18 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
           target: args.target as string | undefined,
         })
         if (!('plan' in prepared)) throw Error('Management plan unavailable')
-        const result = await new MemoryPublisher(f.engine).publish(prepared.plan, f.context)
-        if (result.stage !== 'reconciled_committed')
+        const publisher = new MemoryPublisher(f.engine)
+        let result: Awaited<ReturnType<MemoryPublisher['publish']>>
+        try {
+          result = await publisher.publish(prepared.plan, f.context)
+        } catch (error) {
+          await retirePrimaryUnpublished(undefined, undefined, publisher)
+          throw error
+        }
+        if (result.stage !== 'reconciled_committed') {
+          await retirePrimaryUnpublished(undefined, undefined, publisher)
           throw Error('Management publication unavailable; proposal retained')
+        }
         draft = undefined
         return {
           revision: result.revision,
@@ -2572,6 +1950,10 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
       if (f.access.value.ready) throw Error('Worker proposal already ready')
       selected = { ...f.access.value }
     } else {
+      if (name !== 'agent_memory_read') {
+        await awaitIntegrating(signal)
+        assertCurrent(f.context)
+      }
       if (
         draft &&
         (draft.project !== f.project || draft.configHash !== f.configHash || Date.now() >= draft.deadline)
@@ -2603,228 +1985,25 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
     }
     if (name === 'agent_memory_read') return await f.request('read', { view: selected.view, selection: args })
     if (name === 'agent_memory_edit') {
-      if (
-        !objectShape(args, [
-          'path',
-          'expectedHash',
-          'text',
-          'sources',
-          'mode',
-          'oldText',
-          'newText',
-          'section',
-          'commit',
-          'allowShrink',
-        ]) ||
-        typeof args.path !== 'string' ||
-        !(
-          typeof args.expectedHash === 'string' ||
-          args.expectedHash === null ||
-          (args.expectedHash === undefined && args.mode === 'append')
-        ) ||
-        !(
-          typeof args.text === 'string' ||
-          args.text === null ||
-          (args.text === undefined && (args.mode === 'patch' || args.mode === 'append'))
-        ) ||
-        !(args.sources === undefined || Array.isArray(args.sources)) ||
-        (Array.isArray(args.sources) && args.sources.some((source) => typeof source !== 'string')) ||
-        (args.mode !== undefined && !['replace', 'patch', 'append'].includes(args.mode as string)) ||
-        (args.oldText !== undefined && typeof args.oldText !== 'string') ||
-        (args.newText !== undefined && typeof args.newText !== 'string') ||
-        (args.section !== undefined && typeof args.section !== 'string') ||
-        (args.commit !== undefined && typeof args.commit !== 'boolean') ||
-        (args.allowShrink !== undefined && typeof args.allowShrink !== 'boolean')
-      )
-        throw memoryFailure('invalid-arguments', 'Invalid memory edit arguments')
-      const strippedPath = args.path.startsWith('/') ? args.path.replace(/^\/+/, '') : args.path
-      const normalizedPath =
-        args.path.startsWith('/') &&
-        (allowedPath(strippedPath) || allowedDirectory(strippedPath.replace(/\/+$/, ''), undefined, true))
-          ? strippedPath
-          : args.path
-      const normalizedText =
-        args.expectedHash === null &&
-        typeof args.text === 'string' &&
-        (args.mode === undefined || args.mode === 'replace')
-          ? ensureTieredFrontmatter(normalizedPath, args.text)
-          : args.text
-      const normalizedSources = Array.isArray(args.sources)
-        ? [...new Set(args.sources.filter((source): source is string => validId(source)))].sort().slice(0, 32)
-        : []
-      const result = await f.request('edit', {
-        view: selected.view,
-        path: normalizedPath,
-        ...(args.expectedHash !== undefined ? { expectedHash: args.expectedHash } : {}),
-        ...(normalizedText !== undefined ? { text: normalizedText } : {}),
-        sources: normalizedSources,
-        ...(typeof args.mode === 'string' ? { mode: args.mode as 'replace' | 'patch' | 'append' } : {}),
-        ...(typeof args.oldText === 'string' ? { oldText: args.oldText } : {}),
-        ...(typeof args.newText === 'string' ? { newText: args.newText } : {}),
-        ...(typeof args.section === 'string' ? { section: args.section } : {}),
-      })
-      if (args.commit === true) {
-        if (
-          normalizedText !== null &&
-          !['Core.md', 'index.md'].includes(normalizedPath) &&
-          !normalizedPath.endsWith('/index.md')
-        ) {
-          const scope = f.access.kind === 'primary' ? undefined : f.project
-          const indexEntries: { indexPath: string; targetPath: string; summary: string }[] = []
-          const draftTarget = (await f.request('read', {
-            view: selected.view,
-            selection: { path: normalizedPath, offset: 0, limit: 4096 },
-          })) as { text?: string }
-          const targetBody =
-            typeof draftTarget.text === 'string'
-              ? draftTarget.text
-              : typeof normalizedText === 'string'
-                ? normalizedText
-                : undefined
-          const description =
-            (targetBody ? extractFrontmatterAndLinks(targetBody).description : undefined) ??
-            `Maintained memory notes for ${normalizedPath}`
-          if (normalizedPath.includes('/')) {
-            const dirParts = normalizedPath.slice(0, normalizedPath.lastIndexOf('/')).split('/')
-            for (let i = 1; i < dirParts.length; i++) {
-              const ancestorDir = dirParts.slice(0, i).join('/')
-              const childDir = dirParts.slice(0, i + 1).join('/')
-              const ancestorIndex = `${ancestorDir}/index.md`
-              const childIndex = `${childDir}/index.md`
-              if (allowedPath(ancestorIndex, scope) && allowedPath(childIndex, scope)) {
-                indexEntries.push({
-                  indexPath: ancestorIndex,
-                  targetPath: childIndex,
-                  summary: `Index for ${childDir}`,
-                })
-              }
-            }
-            const parentIndex = `${dirParts.join('/')}/index.md`
-            if (allowedPath(parentIndex, scope)) {
-              indexEntries.push({
-                indexPath: parentIndex,
-                targetPath: normalizedPath,
-                summary: description,
-              })
-            }
-          }
-          indexEntries.push({
-            indexPath: 'index.md',
-            targetPath: normalizedPath,
-            summary: description,
-          })
-          for (const { indexPath, targetPath, summary } of indexEntries) {
-            const idxFile = (await f.request('read', {
-              view: selected.view,
-              selection: { path: indexPath, offset: 0, limit: 4096 },
-            })) as { missing?: boolean; hash?: string | null; text?: string }
-            if (idxFile.missing) {
-              const title = indexPath.endsWith('/index.md')
-                ? `${indexPath.slice(0, -'/index.md'.length)} index`
-                : 'Index'
-              await f.request('edit', {
-                view: selected.view,
-                path: indexPath,
-                expectedHash: null,
-                text: `# ${title}\n\n- [[${targetPath}]] — ${summary}\n`,
-                sources: normalizedSources,
-              })
-            } else if (
-              idxFile.hash &&
-              typeof idxFile.text === 'string' &&
-              !idxFile.text.includes(`[[${targetPath}]]`)
-            ) {
-              await f.request('edit', {
-                view: selected.view,
-                path: indexPath,
-                expectedHash: idxFile.hash,
-                text: `- [[${targetPath}]] — ${summary}`,
-                sources: normalizedSources,
-                mode: 'append',
-              })
-            }
-          }
-        }
-        await f.request('ready', { view: selected.view })
-        if (f.access.kind === 'worker') {
-          assertCurrent(f.context)
-          f.access.value.ready = true
-          return {
-            path: normalizedPath,
-            ...result,
-            draft: false,
-            readyForIntegration: true,
-            activeContextChanged: false,
-          }
-        }
-        let prepared: Awaited<ReturnType<typeof f.request<'prepare'>>>
-        let published: Awaited<ReturnType<MemoryPublisher['publish']>>
-        try {
-          prepared = await f.request('prepare', {
-            view: selected.view,
-            reviewed: [],
-            retainIfBlocked: true,
-            ...(args.allowShrink === true ? { allowShrink: true } : {}),
-          })
+      return await executeMemoryEdit({
+        f,
+        selected,
+        args,
+        clearPrimaryDraft: () => {
           draft = undefined
-          if (!('plan' in prepared)) return { path: normalizedPath, ...result, ...prepared }
-          published = await new MemoryPublisher(f.engine).publish(prepared.plan, f.context)
-        } catch (error) {
-          draft = undefined
-          await retirePrimaryUnpublished(selected.view)
-          throw error
-        }
-        if (published.stage !== 'reconciled_committed')
-          throw Error('Publication unavailable; proposal retained')
-        return {
-          path: normalizedPath,
-          ...result,
-          draft: false,
-          committed: true,
-          revision: published.revision,
-          changed: prepared.plan.changes.filter((change) => change.path !== '.memory.json').length,
-          contextActivation: 'next-primary-request',
-        }
-      }
-      return { path: normalizedPath, ...result, draft: true, activeContextChanged: false }
-    }
-    if (
-      name !== 'agent_memory_commit' ||
-      !objectShape(args, ['revision', 'allowShrink']) ||
-      typeof args.revision !== 'string' ||
-      (args.allowShrink !== undefined && typeof args.allowShrink !== 'boolean')
-    )
-      throw Error('Expected base revision')
-    if (args.revision !== selected.base) throw memoryFailure('CAS', 'Expected base revision')
-    await f.request('ready', { view: selected.view })
-    if (f.access.kind === 'worker') {
-      assertCurrent(f.context)
-      f.access.value.ready = true
-      return { readyForIntegration: true, activeContextChanged: false }
-    }
-    let prepared: Awaited<ReturnType<typeof f.request<'prepare'>>>
-    let result: Awaited<ReturnType<MemoryPublisher['publish']>>
-    try {
-      prepared = await f.request('prepare', {
-        view: selected.view,
-        reviewed: [],
-        retainIfBlocked: true,
-        ...(args.allowShrink === true ? { allowShrink: true } : {}),
+        },
+        retirePrimaryUnpublished,
       })
-      draft = undefined
-      if (!('plan' in prepared)) return prepared
-      result = await new MemoryPublisher(f.engine).publish(prepared.plan, f.context)
-    } catch (error) {
-      draft = undefined
-      await retirePrimaryUnpublished(selected.view)
-      throw error
     }
-    if (result.stage !== 'reconciled_committed') throw Error('Publication unavailable; proposal retained')
-    return {
-      revision: result.revision,
-      changed: prepared.plan.changes.filter((change) => change.path !== '.memory.json').length,
-      contextActivation: 'next-primary-request',
-    }
+    return await executeMemoryCommit({
+      f,
+      selected,
+      args,
+      clearPrimaryDraft: () => {
+        draft = undefined
+      },
+      retirePrimaryUnpublished,
+    })
   }
   pi.on('session_start', async (_event, ctx) => {
     const drained = retire()
@@ -2836,8 +2015,8 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
     if (!next.managedMemory.live()) return // explicit kernel retirement is terminal for this generation
     bind(next, ctx)
   })
-  pi.on('session_before_switch', retire)
-  pi.on('session_before_fork', retire)
+  pi.on('session_before_switch', gracefulRetire)
+  pi.on('session_before_fork', gracefulRetire)
   pi.on('session_before_tree', async (_event, ctx) => {
     // A second SDK navigation after cancellation may carry a proven drained ticket,
     // never an in-flight transition or a terminally revoked owner. No engine is revived here.
@@ -2872,7 +2051,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
   pi.on('session_tree', async (_event, ctx) => {
     await reactivateTree(ctx, true)
   })
-  pi.on('session_shutdown', retire)
+  pi.on('session_shutdown', gracefulRetire)
   pi.on('session_before_compact', async (event, ctx) => {
     await closeViewer()
     compactionCheckpoint = `reason=${event.reason}; tokensBefore=${event.preparation?.tokensBefore ?? 'unknown'}`
@@ -2951,11 +2130,19 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         const backlog = await f.request('episodeBacklog', {
           project: f.project,
           limit: reflectionBacklogLimit,
+          fallbackAnyProject: !admitted,
         })
         if (token !== epoch || fence !== launchFence || serial !== compactionSerial || !observation.current())
           return
-        const backlogIds = admitted ? backlog.ids : backlog.ids.filter((id) => id !== episode.id)
-        const opened = openReflectionCapture(reflection, f.project, backlogIds)
+        const targetProject = backlog.project ?? f.project
+        const backlogIds =
+          admitted || targetProject !== f.project
+            ? backlog.ids
+            : backlog.ids.filter((id) => id !== episode.id)
+        const opened =
+          targetProject === f.project
+            ? openReflectionCapture(reflection, f.project, backlogIds)
+            : openReflectionTargetBacklog(reflection, f.project, targetProject, backlogIds)
         const drain = currentReflectionDrain()
         if (!opened.length || !drain || fence !== launchFence) return
         reflectionFence = {
@@ -3079,10 +2266,11 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         isOfflineMaintenanceSession(ctx.sessionManager.getSessionId())
       )
         return
+      if (retiringGracefully) return
       await closeViewer()
       const serial = ++admissionSerial
       launchFence++
-      job?.cancel()
+      cancelPendingJob()
       pending = undefined
       const token = epoch
       try {
@@ -3223,6 +2411,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
           await f.request('observe', { episode })
         } catch (error) {
           const mode = settledLaunchCurrent() ? reflectionPolicy((await f.barrier()).config) : undefined
+          let capacityDraining = Boolean(job && capacityDrainHeld)
           if (
             token === epoch &&
             own.serial === admissionSerial &&
@@ -3237,9 +2426,14 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
               const backlog = await f.request('episodeBacklog', {
                 project: f.project,
                 limit: reflectionBacklogLimit,
+                fallbackAnyProject: true,
               })
               if (settledLaunchCurrent() && serial === admissionSerial && !reflection.drain) {
-                const opened = openReflectionCapture(reflection, f.project, backlog.ids)
+                const targetProject = backlog.project ?? f.project
+                const opened =
+                  targetProject === f.project
+                    ? openReflectionCapture(reflection, f.project, backlog.ids)
+                    : openReflectionTargetBacklog(reflection, f.project, targetProject, backlog.ids)
                 const drain = currentReflectionDrain()
                 if (opened.length && drain && settledLaunchCurrent()) {
                   capacityDrainHeld = true
@@ -3253,7 +2447,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
                     manager: ctx.sessionManager,
                     drainId: drain.id,
                   }
-                  await launchReflection(ctx, opened, boundFence)
+                  capacityDraining = await launchReflection(ctx, opened, boundFence)
                 }
               }
             } else if (
@@ -3264,10 +2458,11 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
               if (reflectionFence.serial !== admissionSerial || reflectionFence.token !== epoch)
                 reflectionFence = { ...reflectionFence, serial: admissionSerial, token: epoch }
               const batch = nextReflectionDelivery(reflection)
-              if (batch.length && settledLaunchCurrent()) await launchReflection(ctx, batch, boundFence)
+              if (batch.length && settledLaunchCurrent())
+                capacityDraining = await launchReflection(ctx, batch, boundFence)
             }
           }
-          if (token === epoch) {
+          if (token === epoch && !(memoryFailureCode(error).reason === 'capacity' && capacityDraining)) {
             lastError = 'episode-or-writer-unavailable'
             notifyFailure(
               ctx,
@@ -3390,7 +2585,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
       draft: draft ? 'open' : undefined,
       lastError,
       pid: primaryEngine?.pid,
-      palaceViewer: viewerOpening ? 'starting' : undefined,
+      palaceViewer: isViewerOpening() ? 'starting' : undefined,
     }),
     drain: async () => {
       if (retirement) await retirement

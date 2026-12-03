@@ -39,7 +39,9 @@ test('first-use public installation and feature matrix preserves authorization c
     'pss.file-deny',
     'rtk.original-denied',
     'wildcard.memory-no-exact-root',
-    'yolo.memory-no-exact-root',
+    'family.memory-no-exact-root',
+    'yolo-retired.goal-refused',
+    'yolo-retired.memory-no-exact-root',
   ]
   assert.equal(summary.controls, expectedControls.length, JSON.stringify(summary))
   assert.deepEqual(summary.controlIds.toSorted(), expectedControls.toSorted())

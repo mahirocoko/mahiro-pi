@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   createHubMenuPanel,
+  registerStandaloneRpcCommand,
   registerWorkflowCommand,
   registerWorkflowHub,
   registerWorkflowSurface,
@@ -29,7 +30,12 @@ function harness() {
     },
   } as any
   const emit = async (name: string, event = {}) => {
-    for (const handler of events.get(name) ?? []) await handler(event, ctx)
+    let result: unknown
+    for (const handler of events.get(name) ?? []) {
+      const next = await handler(event, ctx)
+      if (next !== undefined) result = next
+    }
+    return result
   }
   return {
     pi,
@@ -232,4 +238,68 @@ test('createHubMenuPanel renders two-column SelectList spacing, focused descript
   assert.equal(moved[4].trimEnd(), 'Native usage bar, compact footer and quota status panel · /mh-usage')
   panel.handleInput?.('\x1b[D')
   assert.equal(result, undefined, 'Left Arrow cancels/steps back')
+})
+
+test('hub renders compact RPC digest and targeted summaries while keeping standalone RPC commands strict', async () => {
+  const h = harness()
+  const notifications: Array<{ text: string; level?: string }> = []
+  const commandsSent: Array<{ args: string; mode: string }> = []
+  h.ctx.mode = 'rpc'
+  h.ctx.ui.notify = (text: string, level?: string) => notifications.push({ text, level })
+  registerWorkflowCommand(
+    h.pi,
+    'mh-memory',
+    {
+      handler: async (args: string) => {
+        commandsSent.push({ args, mode: h.ctx.mode })
+      },
+    },
+    { summarize: () => 'Managed Memory · Ready · ABI2 (demo)\nReflection: step-count (4/25)' },
+  )
+  registerWorkflowCommand(
+    h.pi,
+    'mh-goal',
+    {
+      handler: async () => {},
+    },
+    { summarize: () => 'Goal · active (1/2 DoD)\nObjective: Ship RPC parity' },
+  )
+  registerWorkflowHub(h.pi)
+  registerStandaloneRpcCommand(
+    h.pi,
+    (line) => {
+      const m = /^\/mh-memory(?:[ \t]+(summary|status))?$/.exec(line)
+      return m ? (m[1] ?? '') : undefined
+    },
+    (args, ctx) => {
+      commandsSent.push({ args, mode: ctx.mode })
+    },
+  )
+  await h.emit('session_start')
+  await h.commands.get('mh').handler('', h.ctx)
+  assert.match(notifications.at(-1)!.text, /Mahiro Control Center \(T3 \/ RPC\)/)
+  assert.match(notifications.at(-1)!.text, /Managed Memory · \/mh-memory: Managed Memory · Ready/)
+  assert.match(notifications.at(-1)!.text, /Goal · \/mh-goal: Goal · active/)
+  await h.commands.get('mh').handler('memory', h.ctx)
+  assert.match(notifications.at(-1)!.text, /Reflection: step-count \(4\/25\)/)
+  await h.commands.get('mh').handler('nonexistent', h.ctx)
+  assert.equal(notifications.at(-1)!.level, 'warning')
+
+  assert.deepEqual(await h.emit('input', { source: 'rpc', text: '  /mh-memory summary  \n' }), {
+    action: 'handled',
+  })
+  assert.deepEqual(commandsSent, [{ args: 'summary', mode: 'rpc' }])
+  assert.equal(
+    await h.emit('input', { source: 'rpc', text: '/mh-memory summary\n\n[Attached image]' }),
+    undefined,
+  )
+  assert.equal(await h.emit('input', { source: 'rpc', text: '/mh-memory summary', images: [{}] }), undefined)
+  assert.equal(await h.emit('input', { source: 'rpc', text: '`/mh-memory summary`' }), undefined)
+  assert.equal(await h.emit('input', { source: 'extension', text: '/mh-memory summary' }), undefined)
+  h.ctx.mode = 'tui'
+  assert.equal(await h.emit('input', { source: 'rpc', text: '/mh-memory summary' }), undefined)
+  h.ctx.mode = 'json'
+  const priorNotifications = notifications.length
+  await h.commands.get('mh').handler('', h.ctx)
+  assert.equal(notifications.length, priorNotifications, 'non-interactive json mode does not notify')
 })

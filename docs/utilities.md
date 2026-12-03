@@ -273,7 +273,7 @@ file exists, permission to read it or evidence attachment. Formatting is bounded
 to 3000 characters; registration/formatting do not scan workspace source.
 
 Execution requires an existing public PSS allow for `mh_code_map` and a healthy
-canonical context. Ordinary wildcard and yolo decisions apply under PSS
+canonical context. Ordinary wildcard and session-rule decisions apply under PSS
 precedence; explicit tool restrictions remain in force. Explicit profile
 installation provisions the named tool grant without granting file access.
 Code Map does not perform the proposed source search.
@@ -281,3 +281,23 @@ Code Map does not perform the proposed source search.
 Owner: [registration](../extensions/mahiro-code-map.ts) and
 [guidance formatter](../lib/code-map.ts). Source availability does not prove
 that the running profile loaded these controls.
+
+## Profile YOLO control (`/mh-yolo`)
+
+`/mh-yolo [on|off|status|help]` and scoped session overrides
+(`/mh-yolo on|off own|forwarded|agent <name>`) provide a user-only command
+wrapper over PSS 46.1.1's `/permission-system:auto-approve` command (with no
+model-facing tool). Running `/mh-yolo on` or `/mh-yolo off` persists the profile
+default atomically to `<agentDir>/preferences/yolo/state.json` (`0600`) and
+applies it to the active session.
+
+New primary TUI and interactive RPC sessions inspect that state file read-only
+on startup (provisioning nothing when absent) and activate PSS session
+`auto-approve` (`own` + `forwarded`) when enabled, surfacing PSS's
+`auto-approve` status cell on T3 Code and TUI. Explicit `deny` rules,
+`authorizerChain` links, Root guard secret-file rules and RTK's independent
+recorded-allow requirement remain in force; subagent children and headless
+sessions neither apply nor mutate the profile preference.
+
+Owner: [yolo control](../lib/yolo-control.ts), registered through
+[native utilities](../extensions/mahiro-native-utilities.ts).

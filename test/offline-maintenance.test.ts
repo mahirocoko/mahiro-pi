@@ -2465,3 +2465,82 @@ test('legacy prepared checkpoint containing prior .views/.maintenance entries re
     await f.close()
   }
 })
+
+test('claimed locked-prepared with terminal journal history and empty unrelated staging recovers offline', {
+  skip: !kernelAvailable,
+}, async () => {
+  const f = await fixture({ lockedPrepared: true })
+  try {
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: f.root, encoding: 'utf8' }).trim()
+    const targetRecord = parseOperation(readFileSync(f.path, 'utf8'))
+    const claimedRecord = {
+      ...targetRecord,
+      sequence: 1,
+      owner: f.owner,
+    }
+    parseOperation(JSON.stringify(claimedRecord))
+    const claimedBytes = Buffer.from(`${JSON.stringify(claimedRecord)}\n`)
+    writeFileSync(f.path, claimedBytes, { mode: 0o600 })
+
+    const priorId = randomUUID()
+    const priorImmutable = {
+      ...targetRecord.immutable,
+      plan: {
+        ...targetRecord.immutable.plan,
+        id: priorId,
+        digest: '',
+      },
+    }
+    const { digest: _unused, ...priorMeta } = priorImmutable.plan
+    priorImmutable.plan.digest = createHash('sha256').update(JSON.stringify(priorMeta)).digest('hex')
+    const priorRecord = {
+      version: 1 as const,
+      immutable: priorImmutable,
+      immutableHash: createHash('sha256').update(JSON.stringify(priorImmutable)).digest('hex'),
+      sequence: 7,
+      owner: { ...f.owner, operation: priorId, digest: priorImmutable.plan.digest },
+      receipt: { stage: 'reconciled_committed' as const, observedCommit: head },
+    }
+    parseOperation(JSON.stringify(priorRecord))
+    const priorRel = `.views/.engine-v2/journal/${priorId}.json`
+    const priorBytes = Buffer.from(`${JSON.stringify(priorRecord)}\n`)
+    writeFileSync(join(f.root, priorRel), priorBytes, { mode: 0o600 })
+
+    const unrelatedEmpty = join(f.root, '.views/.engine-v2/staging', randomUUID())
+    mkdirSync(unrelatedEmpty, { recursive: true, mode: 0o700 })
+
+    // Nonempty unrelated staging and higher claimed sequence must still refuse.
+    const blockerFile = join(unrelatedEmpty, 'stale.tmp')
+    writeFileSync(blockerFile, 'unexpected', { mode: 0o600 })
+    await assert.rejects(f.inspect(), /staging|unexpected/i)
+    rmSync(blockerFile)
+
+    writeFileSync(f.path, `${JSON.stringify({ ...claimedRecord, sequence: 2 })}\n`, { mode: 0o600 })
+    await assert.rejects(f.inspect(), /sequence|prepared|binding/i)
+    writeFileSync(f.path, claimedBytes, { mode: 0o600 })
+
+    const preview = await f.inspect()
+    assert.equal('priorOutcome' in preview && preview.priorOutcome, 'locked-prepared')
+    assert.equal('operation' in preview && preview.operation?.sequence, 1)
+    assert.deepEqual('owner' in preview && preview.owner, f.owner)
+
+    const result = await f.apply(preview)
+    assert.equal('disposition' in result && result.disposition, 'manually-retired-locked-prepared')
+    const work = join(f.root, '.views/.maintenance', result.target!)
+    const targetRel = f.path.slice(f.root.length + 1)
+    assert.deepEqual(readFileSync(join(work, 'snapshot', targetRel)), claimedBytes)
+    assert.deepEqual(readFileSync(join(work, 'snapshot', priorRel)), priorBytes)
+    assert.deepEqual(readFileSync(join(work, 'quarantine', targetRel)), claimedBytes)
+    assert.equal(existsSync(f.path), false)
+    assert.equal(existsSync(join(f.root, '.lock')), false)
+    assert.equal(existsSync(join(f.root, maintenanceMarker)), false)
+    assert.deepEqual(readFileSync(join(f.root, priorRel)), priorBytes)
+    assert.equal(existsSync(unrelatedEmpty), true)
+    assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: f.root, encoding: 'utf8' }).trim(), head)
+    const view = 'operation' in preview ? preview.operation!.view : ''
+    const draftPath = join(f.root, '.views/.engine-v2/drafts', `${view}.json`)
+    assert.equal(JSON.parse(readFileSync(draftPath, 'utf8')).state, 'conflict')
+  } finally {
+    await f.close()
+  }
+})

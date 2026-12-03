@@ -27,7 +27,7 @@ installed defaults are preserved, including legacy `suggest`, `rewrite-safe` and
 to `off`, status retains `storedMode`, and the next explicit confirmed mode write
 stores only `off` or `on`. Startup does not migrate or provision files.
 
-The existing footer status cell reports the effective mode or unavailability,
+The footer / interactive RPC status cell (`mahiro-rtk` in TUI and `hasUI` RPC such as T3 Code) reports the effective mode or unavailability,
 not helper availability or verified savings. Status includes the initialized
 `activeThisGeneration` value and current `automaticInterception` mode intent;
 individual commands still require feature/data access, a current native receipt,
@@ -41,13 +41,13 @@ tracking estimates, not Pi-session history or provider billing.
 Root consumes the aggregate native Bash approval before awaiting host checks.
 Original public Bash policy and bounded host checks happen before the helper.
 Only the current, context-owning kernel node may resolve a replacement. Public
-permission-system (PSS), including ordinary wildcard/yolo semantics, remains the
+permission-system (PSS), including ordinary wildcard/session-rule semantics, remains the
 sole policy owner; RTK state and helper exit verdicts never grant execution.
 The helper's Claude Code permission verdict is not a Pi PSS verdict.
 
 The execution-local PSS checker retains the actual gate principal and revocation.
-It rechecks the original command and requires independent current **non-yolo
-allow** for a changed command. Original once/yolo approval cannot authorize an
+It rechecks the original command and requires independent current **recorded
+allow** for a changed command. Original once or session `auto-approve` approval cannot authorize an
 unallowed replacement. A checker rejection is never overridden by a generic
 permission query. Missing execution-local receipts or older owners keep ordinary
 native Bash authorization but disable automatic interception: a generic query
@@ -68,6 +68,7 @@ See [the native receipt contract](guards.md#effective-bash-approval).
 ```text
 /mh-rtk
 /mh-rtk status
+/mh-rtk summary
 /mh-rtk menu
 /mh-rtk mode on <sequence-from-status>
 /mh-rtk mode off <sequence-from-status>
@@ -86,7 +87,7 @@ structured diagnostics without CLI access. `mh_rtk` exposes the equivalent
 operation schema, with `scope: project|all` and `view: overview|daily|commands`
 accepted only for `gain` (defaults: project and overview). Non-TUI gain returns
 structured evidence without custom UI. Mode mutation requires primary identity,
-standard PSS authority (including wildcard/yolo), the fresh expected sequence
+standard PSS authority (including wildcard and session rules), the fresh expected sequence
 and actual public UI confirmation. Do not invent a sequence or bypass a
 declined/stale confirmation. Native children execute under their own policy;
 primary RTK control does not transfer authority.
@@ -142,7 +143,7 @@ of zero upstream-owned filesystem writes.
 
 Feature/data authority, current primary context/session, generation, binding and
 state revision remain fenced before launch and after awaits. The exact fixed
-command requires current public PSS Bash allow (including wildcard/yolo) and
+command requires current public PSS Bash allow (including wildcard and session rules) and
 existing final host argument validation; modified command text is refused,
 never executed. Late evidence is withheld if authority changes. These explicit
 statistics commands do not consume or bypass automatic-interception receipts

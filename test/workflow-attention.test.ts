@@ -4,6 +4,7 @@ import test from 'node:test'
 import {
   registerWorkflowAttention,
   workflowAttention,
+  WORKFLOW_ATTENTION_STATUS,
   WORKFLOW_ATTENTION_WIDGET,
 } from '../lib/workflow-attention.ts'
 import { createMemoryFailureNoticeTracker } from '../lib/agent-memory/failure-notices.ts'
@@ -249,4 +250,62 @@ test('failure notice tracker deduplicates repeated failures per scope and re-arm
   assert.ok(tracker.report('session-a', 'worker-deadline'))
   tracker.clear()
   assert.ok(tracker.report('session-b', 'worker-deadline'))
+})
+
+test('rpc mode publishes bounded mahiro-attention status without calling setWidget and stays fenced in headless/child', async () => {
+  const events = new Map<string, ((...args: any[]) => any)[]>()
+  const statuses = new Map<string, string | undefined>()
+  let widgetCalls = 0
+  let parent: string | undefined
+  const manager = { getSessionId: () => 'rpc-session', getHeader: () => ({ parentSession: parent }) }
+  const ctx = {
+    mode: 'rpc',
+    hasUI: true,
+    cwd: '/project',
+    sessionManager: manager,
+    ui: {
+      setWidget() {
+        widgetCalls++
+      },
+      setStatus(key: string, value: string | undefined) {
+        if (value === undefined) statuses.delete(key)
+        else statuses.set(key, value)
+      },
+    },
+  } as any
+  const pi = {
+    on(name: string, handler: (...args: any[]) => any) {
+      events.set(name, [...(events.get(name) ?? []), handler])
+    },
+  } as any
+  const emit = async (name: string, event = {}) => {
+    for (const handler of events.get(name) ?? []) await handler(event, ctx)
+  }
+  const attention = registerWorkflowAttention(pi)
+  await emit('session_start')
+  attention.capture(ctx)('memory', { publicationBlocker: 'pending-publication' })
+  assert.equal(widgetCalls, 0)
+  assert.equal(
+    statuses.get(WORKFLOW_ATTENTION_STATUS),
+    '⚠ Managed Memory: pending publication (/mh-memory status)',
+  )
+  attention.capture(ctx)('memory', { readiness: 'Ready' })
+  assert.equal(statuses.has(WORKFLOW_ATTENTION_STATUS), false)
+
+  attention.capture(ctx)('rtk', { status: 'unavailable' })
+  assert.match(statuses.get(WORKFLOW_ATTENTION_STATUS) ?? '', /RTK: preview unavailable/)
+  for (const mode of ['json', 'print', 'tui']) {
+    attention.capture({ ...ctx, mode })('memory', { readiness: 'Needs setup' })
+    assert.match(statuses.get(WORKFLOW_ATTENTION_STATUS) ?? '', /RTK/)
+  }
+  attention.capture({ ...ctx, hasUI: false })('memory', { readiness: 'Needs setup' })
+  assert.match(statuses.get(WORKFLOW_ATTENTION_STATUS) ?? '', /RTK/)
+
+  parent = 'parent'
+  attention.capture(ctx)('memory', { readiness: 'Needs setup' })
+  assert.match(statuses.get(WORKFLOW_ATTENTION_STATUS) ?? '', /RTK/)
+  parent = undefined
+  await emit('session_shutdown')
+  assert.equal(statuses.has(WORKFLOW_ATTENTION_STATUS), false)
+  assert.equal(widgetCalls, 0)
 })

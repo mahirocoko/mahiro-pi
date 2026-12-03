@@ -36,14 +36,14 @@ const names = [
 const defaults = names.flatMap((name) => [name, `*/${name}`])
 
 // Pure opt-in advisor: reuse strict bounded validation, discard skill output.
-// Public PSS is the only runtime resolver, including project overrides and yolo.
+// Public PSS is the only runtime resolver, including project overrides and session auto-approve.
 export const planNativeBasicFilePolicy = (previous: string | null): NativeBasicFilePolicyPlan => {
   planSetup(previous)
   const config = previous === null ? {} : JSON.parse(previous)
   const permission = config.permission ?? {}
   const retainedSurfaces = Object.keys(permission)
   const warnings = [
-    'BASIC read defaults are incomplete, not write protection or a sandbox. Public runtime policy, project overrides and yolo remain authoritative.',
+    'BASIC read defaults are incomplete, not write protection or a sandbox. Public runtime policy, project overrides and session auto-approve remain authoritative.',
   ]
   const unchanged = (status: 'unchanged' | 'skipped'): NativeBasicFilePolicyPlan => ({
     next: previous,

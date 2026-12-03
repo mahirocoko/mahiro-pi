@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { Check } from 'typebox/value'
-import { registerWorkflowSurface } from '../workflow-hub.ts'
+import { registerStandaloneRpcCommand, registerWorkflowSurface } from '../workflow-hub.ts'
 import { registerWorkflowPresentation, workflowRenderers } from '../workflow-ui.ts'
 import { createBranchJournal } from './journal.ts'
 import {
@@ -457,10 +457,16 @@ export function registerSessionTasks(pi: ExtensionAPI) {
     },
   }
   pi.registerCommand('mh-todos', command)
+  registerStandaloneRpcCommand(
+    pi,
+    (line) => (/^\/mh-todos[ \t]+status$/.test(line) ? 'status' : undefined),
+    (args, ctx) => command.handler(args, ctx as any),
+  )
   registerWorkflowSurface(pi, {
     id: 'tasks',
     label: 'Todos',
     open: (ctx) => command.handler('', ctx),
+    summarize: (ctx) => statusNotice(journal.read(ctx).state),
   })
   // Local owner callback for the workflow hub; same guarded command, no registry.
   return { open: command.handler }

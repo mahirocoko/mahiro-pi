@@ -78,7 +78,7 @@ dated source records, not current installation instructions.
   generation-conditional cleanup and exact private-memory authority. Startup
   provisions nothing. Missing kernel readiness is a diagnostic, never a global
   tool-call gate. Goal, Evidence, UX, Execution Run, Code Map and RTK use ordinary
-  public PSS permissions, including wildcard/yolo, not exact DATA attestation.
+  public PSS permissions, including wildcard/session rules, not exact DATA attestation.
   Preserve primary-session, revision, root binding and owner-lock invariants.
 - `lib/guards/` owns thin final native execution enforcement: lightweight secret
   file-operand rules and four standalone filtered inspectors. It has no tool
@@ -91,7 +91,7 @@ dated source records, not current installation instructions.
 - `docs/rtk.md` owns RTK's on/off native execution behavior.
   On uses the bounded upstream resolver for supported Bash equivalents; off and
   unsupported commands stay unchanged. Interception requires a principal-bound
-  execution-local native receipt, and changed commands require independent non-yolo
+  execution-local native receipt, and changed commands require independent recorded
   allow. Preserve public PSS authority, receipt/revocation and final checks;
   RTK state and helper decisions never grant execution authority.
   Absent state defaults to off; legacy compatibility values must not silently

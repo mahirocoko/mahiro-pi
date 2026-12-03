@@ -2,18 +2,21 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 import { startActivity } from '../lib/activity.ts'
 import { codexCliSource } from '../lib/codex-cli-quota.ts'
 import { footerRepaint, renderFooter, sessionTotals, type FooterState } from '../lib/footer.ts'
+import { createPermissionStatus } from '../lib/permission-status.ts'
 import { quotaController } from '../lib/quota.ts'
 import { sharedOwner, start } from '../lib/status.ts'
 import { initUsage } from '../lib/usage.ts'
 
 export default function mahiroStatus(pi: ExtensionAPI) {
   const usage = initUsage(pi)
+  const permissionStatus = createPermissionStatus(pi)
   let current: ReturnType<typeof start> | undefined
   let activity: ReturnType<typeof startActivity> | undefined
   let generation = 0
   // Host runtime imports are deferred to interactive session startup. Source
   // tests need no installed host peer, and non-TUI children never own the UI.
   pi.on('session_start', async (_event, ctx) => {
+    permissionStatus.onSessionStart(ctx)
     const revision = ++generation
     usage.dispose()
     current?.dispose()
@@ -104,7 +107,8 @@ export default function mahiroStatus(pi: ExtensionAPI) {
       /* The public default binding is escape. */
     }
   })
-  pi.on('session_shutdown', () => {
+  pi.on('session_shutdown', (_event, ctx) => {
+    permissionStatus.onSessionShutdown(ctx)
     generation++
     usage.dispose()
     current?.dispose()

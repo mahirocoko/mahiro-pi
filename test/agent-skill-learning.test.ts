@@ -273,7 +273,22 @@ test('native exact-role review publishes a scoped revision; a fresh specialist d
         sessionManager: sdk.SessionManager.create(cwd, join(root, 'sessions')),
       })
       sessions.push(session)
-      await session.bindExtensions({ mode: 'rpc', onError: (error) => errors.push(error) })
+      const notices: string[] = []
+      const statuses = new Map<string, string | undefined>()
+      await session.bindExtensions({
+        mode: 'rpc',
+        onError: (error) => errors.push(error),
+        uiContext: {
+          notify(text: string) {
+            notices.push(text)
+          },
+          setStatus(key: string, value: string | undefined) {
+            if (value === undefined) statuses.delete(key)
+            else statuses.set(key, value)
+          },
+          setWidget() {},
+        } as any,
+      })
       const service = services.get(cwd)
       assert.ok(service)
       const call = async (name: string, args: ai.JsonObject) => {
@@ -308,7 +323,7 @@ test('native exact-role review publishes a scoped revision; a fresh specialist d
         assert.equal(record?.status, 'completed', JSON.stringify(record))
         return record.result
       }
-      return { session, call, spawn, collect }
+      return { session, call, spawn, collect, notices, statuses }
     }
     const parent = await open(project)
     const createParentReader = readers.get(project)
@@ -340,6 +355,14 @@ test('native exact-role review publishes a scoped revision; a fresh specialist d
     }
     const v1 = await teach(first, null)
     assert.equal(v1.status, 'published')
+    assert.equal(parent.statuses.get('mahiro-skills'), `Skill · ${slug}`)
+    await parent.session.prompt('/mh-skills status')
+    assert.match(parent.notices.at(-1) ?? '', /Learned Skill · recipe-fallback/)
+    assert.match(parent.notices.at(-1) ?? '', /roles: implementer, verifier/)
+    await parent.session.prompt('/mh-skills json')
+    const skillsJson = JSON.parse(parent.notices.at(-1) ?? '{}')
+    assert.equal(skillsJson.active?.[0]?.slug, slug)
+    assert.equal(skillsJson.pending, null)
     const selected = describeSkills(store)
     assert.deepEqual(
       selected.map(({ ref }) => ref),
@@ -491,6 +514,9 @@ test('native exact-role review publishes a scoped revision; a fresh specialist d
     assert.ok(createOutsiderReader)
     assert.equal(await createOutsiderReader(), undefined)
     assert.ok(!outsider.session.getAllTools().some((tool) => tool.name === action))
+    assert.equal(outsider.statuses.has('mahiro-skills'), false)
+    await outsider.session.prompt('/mh-skills status')
+    assert.match(outsider.notices.at(-1) ?? '', /Learned Skills unavailable/)
     assert.equal(
       await outsider.collect(await outsider.spawn('verifier', 'Same task, other project', request)),
       'No matching learned skill was advertised.',
@@ -499,7 +525,10 @@ test('native exact-role review publishes a scoped revision; a fresh specialist d
     assert.equal(readView(), undefined)
     assert.deepEqual(errors, [])
   } finally {
-    for (const session of sessions.reverse()) await session.dispose()
+    for (const session of sessions.reverse()) {
+      await session.extensionRunner?.emit({ type: 'session_shutdown', reason: 'quit' }).catch(() => {})
+      await session.dispose()
+    }
     if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR
     else process.env.PI_CODING_AGENT_DIR = previousAgentDir
     delete globals[key]

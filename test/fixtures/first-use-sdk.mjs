@@ -630,12 +630,12 @@ try {
     await step('memory.after-failed-remember-core', 'agent_memory_read', { path: 'Core.md' })
   }
   await close()
-  for (const policyMode of ['wildcard', 'yolo']) {
+  for (const policyMode of ['wildcard', 'family']) {
     mode = policyMode
     writePolicy({
-      yoloMode: policyMode === 'yolo',
+      yoloMode: false,
       authorizerChain: [],
-      permission: policyMode === 'wildcard' ? { '*': 'allow' } : {},
+      permission: policyMode === 'wildcard' ? { '*': 'allow' } : { 'mh_*': 'allow' },
     })
     await open()
     for (const [tool, args] of [
@@ -660,11 +660,33 @@ try {
       `${policyMode}.memory-no-exact-root`,
       'agent_memory_read',
       { path: 'Core.md' },
-      memoryDenied,
+      policyMode === 'wildcard' ? memoryDenied : (result) => assert.equal(result.isError, true, result.text),
       true,
     )
     await close()
   }
+  mode = 'yolo-retired'
+  writePolicy({
+    yoloMode: true,
+    authorizerChain: [],
+    permission: {},
+  })
+  await open()
+  await step(
+    'yolo-retired.goal-refused',
+    'mh_get_goal',
+    {},
+    (result) => assert.equal(result.isError, true, result.text),
+    true,
+  )
+  await step(
+    'yolo-retired.memory-no-exact-root',
+    'agent_memory_read',
+    { path: 'Core.md' },
+    (result) => assert.equal(result.isError, true, result.text),
+    true,
+  )
+  await close()
   assert.deepEqual(extensionErrors, [])
   assert.equal(externalFetches, 0)
 } catch (error) {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { activateAgentMemory } from '../extensions/mahiro-agent-memory.ts'
+import { activateAgentMemory, formatMemorySummary } from '../extensions/mahiro-agent-memory.ts'
 import { MemoryEngineController } from '../lib/agent-memory/engine/controller.ts'
 import { observedEpisode } from '../lib/agent-memory/engine/episodes.ts'
 import { engineEnvironment } from '../lib/agent-memory/engine/io.ts'
@@ -3721,6 +3721,85 @@ test('ABI1 agent_memory_edit with commit=true auto-syncs index links and integra
     )
     const projection = f.store.projection('project')
     assert.ok(projection.discovery.directories?.some((d) => d.index === 'reference/ops/index.md'))
+  } finally {
+    f.close()
+  }
+})
+
+test('mh-memory summary formats readable text while preserving JSON status and uses setStatus in rpc palace', async () => {
+  const f = fixture()
+  try {
+    await f.emit('session_start')
+    const notifications: string[] = []
+    const statusHistory: Array<{ key: string; value: string | undefined }> = []
+    let widgetCalls = 0
+    f.ctx.mode = 'rpc'
+    f.ctx.hasUI = true
+    f.ctx.ui = {
+      notify: (text: string) => notifications.push(text),
+      setStatus: (key: string, value: string | undefined) => statusHistory.push({ key, value }),
+      setWidget: () => {
+        widgetCalls++
+      },
+    }
+    await f.commands.get('mh-memory').handler('summary', f.ctx)
+    const summary = notifications.at(-1)!
+    assert.match(summary, /Managed Memory ·/)
+    assert.match(summary, /Commands: \/mh-memory status/)
+    await f.commands.get('mh-memory').handler('status', f.ctx)
+    assert.equal(typeof JSON.parse(notifications.at(-1)!), 'object')
+
+    await f.commands.get('mh-memory').handler('palace', f.ctx)
+    assert.equal(widgetCalls, 0)
+    assert.deepEqual(
+      statusHistory.filter((entry) => entry.key === 'mahiro-palace'),
+      [
+        { key: 'mahiro-palace', value: '⏳ Generating Memory viewer...' },
+        { key: 'mahiro-palace', value: undefined },
+      ],
+    )
+    assert.match(notifications.at(-1)!, /reason: unknown/)
+  } finally {
+    f.close()
+  }
+})
+
+test('ABI1 status reports staged deprecation and formatMemorySummary surfaces legacy warnings only for ABI1', async () => {
+  const f = fixture()
+  try {
+    await f.emit('session_start')
+    const status = (await f.runtime.run('agent_memory_manage', { action: 'status' }, f.ctx)) as Record<
+      string,
+      unknown
+    >
+    assert.equal(status.engineABI, 1)
+    assert.equal(status.deprecated, true)
+    assert.match(String(status.deprecationNotice), /ABI1.*deprecated.*ABI2/)
+
+    const authorizedLegacy = formatMemorySummary({
+      ...status,
+      readiness: 'Ready',
+      storage: 'authorized',
+    })
+    assert.match(authorizedLegacy, /Attention: .*ABI1 \(legacy\) is deprecated and frozen; migrate to ABI2/)
+
+    const unauthorizedLegacy = formatMemorySummary({
+      readiness: 'Needs setup',
+      storage: 'unavailable',
+      engine: { abi: 1, mode: 'legacy' },
+      causes: [{ cause: 'healthy-root-unavailable' }],
+    })
+    assert.match(unauthorizedLegacy, /Warning: ABI1 \(legacy\) is deprecated and frozen; migrate to ABI2\./)
+
+    const abi2Summary = formatMemorySummary({
+      readiness: 'Ready',
+      storage: 'authorized',
+      engineABI: 2,
+      project: 'demo',
+      automatic: true,
+    })
+    assert.doesNotMatch(abi2Summary, /ABI1/)
+    assert.doesNotMatch(abi2Summary, /deprecated/)
   } finally {
     f.close()
   }

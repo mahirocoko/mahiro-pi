@@ -12,6 +12,7 @@ import {
   validateGoalInput,
   CREATE_PARAMETERS,
 } from '../lib/goal/model.ts'
+import { formatGoalRpcStatus, formatGoalSummary } from '../lib/goal/runtime.ts'
 
 import { cleanupStateFixtures, createStateFixture } from '../test-state.mjs'
 
@@ -420,4 +421,36 @@ test('bounds, closed direct-execute inputs and native envelope invariants', () =
     change(goalAt(malformed, scope))
     assert.throws(() => validateState(malformed, scope.profile, project))
   }
+})
+
+test('formatGoalRpcStatus and formatGoalSummary handle active, paused, blocked, and complete Goals safely', () => {
+  assert.equal(formatGoalRpcStatus(null), undefined)
+  assert.match(formatGoalSummary(null), /none active in this session/)
+  const state = emptyState(scope.profile, project)
+  applyGoal(state, scope, 'create', {
+    ...create,
+    objective: 'Ship\x1b[31m T3\nRPC\x07 status cleanly',
+  })
+  const activeGoal = goalAt(state, scope)!
+  assert.equal(formatGoalRpcStatus(activeGoal), 'Goal · active (0/2 DoD) · Ship T3 RPC status cleanly')
+  applyGoal(state, scope, 'update', {
+    action: 'add_blocker',
+    expected_revision: activeGoal.revision,
+    summary: 'Waiting on check',
+  })
+  const blockedGoal = goalAt(state, scope)!
+  assert.match(formatGoalRpcStatus(blockedGoal) ?? '', /^Goal · active \(0\/2 DoD\) · 1 blocker · /)
+  const summary = formatGoalSummary(blockedGoal)
+  assert.match(summary, /Goal · active \(rev 2\) · DoD 0\/2 · 1 open blockers/)
+  assert.match(summary, /Objective: Ship T3 RPC status cleanly/)
+  applyGoal(state, scope, 'human', {
+    action: 'pause',
+    expected_revision: blockedGoal.revision,
+  })
+  assert.match(formatGoalRpcStatus(goalAt(state, scope)!) ?? '', /^Goal · paused/)
+  applyGoal(state, scope, 'human', {
+    action: 'force_complete',
+    expected_revision: goalAt(state, scope)!.revision,
+  })
+  assert.equal(formatGoalRpcStatus(goalAt(state, scope)!), undefined)
 })

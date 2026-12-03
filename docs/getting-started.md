@@ -7,7 +7,7 @@
 - Node ≥22.19.0, pnpm **10.33.0**, and Pi ≥1.3.0 (workspace-tested at 1.7.0).
 - A canonical local checkout of this repository, not a symlinked alias.
 - Explicitly installed declared dependencies. The repository pins public
-  permission-system **42.0.2** and subagents **25.0.5**, including its authored
+  permission-system **46.1.1** and subagents **26.0.2**, including its authored
   patches; public Pi SDK/AI/TUI **1.7.0** are development dependencies.
   These pins do not change the peer floor or select a profile cache-warming policy.
 - Your own Pi provider/auth setup, including an available exact physical model

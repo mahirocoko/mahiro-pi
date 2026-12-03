@@ -34,6 +34,9 @@ export interface PublicationResult extends Receipt {
 export class MemoryPublisher {
   private busy = false
   private interruptedClaim?: LockOwner
+  get hasInterruptedClaim(): boolean {
+    return this.interruptedClaim !== undefined
+  }
   private engine: MemoryEngineController
   private environment: NodeJS.ProcessEnv
   constructor(engine: MemoryEngineController, environment: NodeJS.ProcessEnv = engineEnvironment()) {
@@ -118,6 +121,32 @@ export class MemoryPublisher {
         throw Error('Invalid fixed publication plan')
       await fence()
       await gitCheck()
+      const writes = plan.changes.filter((change) => change.hash !== null)
+      const engineDirectory = join(root, '.views', '.engine-v2')
+      const staging = join(engineDirectory, 'staging', plan.id)
+      // Fail closed on dirty worktree or unignored staging before ever creating .lock.
+      current([root, join(root, '.git')])
+      const preflightDirty = await runGit(
+        root,
+        ['status', '--porcelain', '--untracked-files=no'],
+        engineEnvironment(this.environment),
+      )
+      if (preflightDirty.toString().trim()) throw Error('Uncommitted work blocks publication')
+      if (writes.length) {
+        for (const parent of [join(root, '.views'), engineDirectory]) {
+          current(
+            [parent],
+            writes.map((change) => change.path),
+          )
+          await privateDirectory(parent)
+        }
+        assertCurrent(context, {
+          physical: [root, join(root, '.git'), staging],
+          logical: writes.map((change) => change.path),
+          kind: 'git',
+        })
+        await runGit(root, ['check-ignore', '-q', '--', staging], engineEnvironment(this.environment))
+      }
       await safePath(lock)
       try {
         lockOwner = await acquireOperationLock(root, plan.id, plan.digest, executor.nonce, context, () => {
@@ -167,9 +196,6 @@ export class MemoryPublisher {
         )
         for (const path of output.toString('utf8').split('\0').filter(Boolean)) trackedPaths.add(path)
       }
-      const writes = plan.changes.filter((change) => change.hash !== null)
-      const engineDirectory = join(root, '.views', '.engine-v2')
-      const staging = join(engineDirectory, 'staging', plan.id)
       if (writes.length) {
         for (const parent of [join(root, '.views'), engineDirectory]) {
           current(
@@ -178,6 +204,12 @@ export class MemoryPublisher {
           )
           await privateDirectory(parent)
         }
+        assertCurrent(context, {
+          physical: [root, join(root, '.git'), staging],
+          logical: writes.map((change) => change.path),
+          kind: 'git',
+        })
+        await runGit(root, ['check-ignore', '-q', '--', staging], engineEnvironment(this.environment))
         for (const parent of [dirname(staging), staging]) {
           current(
             [parent],
@@ -190,12 +222,6 @@ export class MemoryPublisher {
             writes.map((change) => change.path),
           )
         }
-        assertCurrent(context, {
-          physical: [root, join(root, '.git'), staging],
-          logical: writes.map((change) => change.path),
-          kind: 'git',
-        })
-        await runGit(root, ['check-ignore', '-q', '--', staging], engineEnvironment(this.environment))
       }
       assertCurrent(context) // Includes deletion-only plans after the final ls-files read.
       claimedBeforeStaging = false

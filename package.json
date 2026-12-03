@@ -30,8 +30,8 @@
     }
   },
   "dependencies": {
-    "@gotgenes/pi-permission-system": "42.0.2",
-    "@gotgenes/pi-subagents": "25.0.5"
+    "@gotgenes/pi-permission-system": "46.1.1",
+    "@gotgenes/pi-subagents": "26.0.2"
   },
   "scripts": {
     "setup": "node setup.mjs",

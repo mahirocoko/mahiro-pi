@@ -143,7 +143,7 @@ assert.doesNotMatch(bootstrap, /pi\.on\(['"]tool_call/)
 assert.match(bootstrap, /ui\.notify/)
 assert.match(kernel, /requireFeaturePermission/)
 assert.doesNotMatch(kernel, /(?:from|import\()\s*['"][^'"]*provenance/)
-assert.match(texts.get('docs/guards.md'), /wildcard and yolo/)
+assert.match(texts.get('docs/guards.md'), /wildcard and session rules/)
 assert.match(texts.get('docs/guards.md'), /no.*?second dispatch allowlist/s)
 
 // Narrow regressions for omissions that materially change the public contract.
@@ -195,7 +195,7 @@ const contracts = [
   ],
   [
     'docs/rtk.md',
-    /execution-local PSS checker[\s\S]*non-yolo[\s\S]*Missing execution-local receipts[\s\S]*disable automatic interception/,
+    /execution-local PSS checker[\s\S]*recorded\s+allow[\s\S]*Missing execution-local receipts[\s\S]*disable automatic interception/,
     'RTK replacements retain principal-bound native authority',
   ],
   [
@@ -205,7 +205,7 @@ const contracts = [
   ],
   [
     'AGENTS.md',
-    /`docs\/rtk\.md` owns RTK's on\/off native execution behavior\.[\s\S]*principal-bound[\s\S]*independent non-yolo/,
+    /`docs\/rtk\.md` owns RTK's on\/off native execution behavior\.[\s\S]*principal-bound[\s\S]*independent recorded\s+allow/,
     'RTK guidance defers to one owner and preserves execution authority',
   ],
   ['docs/workflows.md', /never executed/, 'recorded commands are metadata'],

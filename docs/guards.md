@@ -38,7 +38,7 @@ kernel node. Source loading/startup provisions nothing.
 
 Genuine offline SDK/Faux regressions separately omit Root from kernel resources
 and omit the kernel from native Root resources. They exercise Goal status,
-wildcard/yolo policy, live PSS revocation, native child/fork refusal, generation
+wildcard/session-rule policy, retired `yoloMode` rejection, live PSS revocation, native child/fork refusal, generation
 cleanup and ordinary read/grep/Bash execution. These are source tests, not proof
 of an installed session, private-memory recovery or human acceptance.
 
@@ -127,14 +127,7 @@ incomplete.
 
 ## Effective Bash approval
 
-The local PSS 42.0.2 patch rejects malformed request IDs at intake and names the reply
-after the request file the parent actually read. This backports the forwarding fixes
-from upstream commits `06f6202` and `0e40e44`; it does not change permission rules.
-
-PSS 42.0.2 preserves each forwarded asking Bash unit's child-computed spellings.
-The parent resolves those spellings against its rules without recomputing paths
-against the parent's cwd. Malformed forwarded spellings discard the access facts
-and retain the upstream ask/escalation path, not an implicit allow.
+PSS 46.1.1 includes upstream request-ID intake validation and basename reply naming (`#1067`) alongside child-computed forwarded Bash spellings. The parent resolves those spellings against its rules without recomputing paths against the parent's cwd. Malformed forwarded spellings discard the access facts and retain the upstream ask/escalation path, not an implicit allow.
 
 The authored PSS patch exposes optional `consumeBashApproval`. Only the
 **aggregate successful native Bash pipeline** mints a bounded one-shot receipt,
@@ -158,7 +151,7 @@ This is not a second prompt or a replacement for other PSS pipeline gates.
 
 On-mode RTK interception uses that same execution-local checker, never a generic
 permission query overriding its rejection. Changed commands require independent
-current non-yolo allow under the captured principal. Missing receipt/principal
+current recorded allow under the captured principal (session auto-approve cannot lift it). Missing receipt/principal
 binding disables interception, not ordinary native Bash. An unallowed replacement
 or helper denial blocks the call without fallback. No automatic original-command
 retry occurs after native execution starts. Root retains original approval,
@@ -167,10 +160,32 @@ Direct `git commit` never needs the RTK helper and remains under ordinary PSS
 authorization without custom command rewriting. An explicit RTK rewrite preview
 also bypasses the helper for direct `git commit`; it never executes any candidate.
 
+### Retired `yoloMode` and session `auto-approve`
+
+PSS 46.1.1 retired `yoloMode` in `config.json` (an existing key is ignored and logged
+as a deprecation warning). Instead, PSS separates runtime auto-approve from persisted
+config rules:
+
+- **Session `auto-approve`**: enabled per session in memory only via `pi --auto-approve`
+  or `/permission-system:auto-approve on [own|forwarded|agent <name>]` (never persisted to
+  disk). It evaluates after configured `authorizerChain` links defer and publishes PSS's
+  own `permission-system: auto-approve` status cell; explicit `deny` rules still veto.
+- **Persistent default allow**: configured explicitly via `permission["*"]: "allow"` (and
+  `external_directory["*"]: "allow"` for outside-CWD paths) in `config.json`. Recorded
+  `deny` rules and Root guard secret-file rules stay in force, and opaque shell forms
+  (`bash -c`, `eval`, `sudo`, `xargs`, command substitution) continue flooring to `ask`
+  unless session `auto-approve` is active.
+
+For a profile-wide default that persists across new primary sessions,
+`/mh-yolo on|off` (in [utilities](utilities.md#profile-yolo-control-mh-yolo))
+saves `<agentDir>/preferences/yolo/state.json` (`0600`) and forwards to PSS's
+`/permission-system:auto-approve` command at primary session startup without
+adding a new permission resolver or touching `yoloMode`.
+
 ## Feature authority and failures
 
 Goal, Evidence, UX Workflow, Execution Run, Code Map and `mh_rtk` use standard
-public PSS allow decisions, including wildcard and yolo according to the policy
+public PSS allow decisions, including wildcard and session rules according to the policy
 owner's precedence. Exact named/DATA winning-surface attestation is not an extra
 permission plane for these tools. Explicit tool and applicable path denials stay
 in force. Direct owner access requires an existing PSS allow; an unresolved ask
@@ -185,7 +200,7 @@ report the relevant tool/owner instead of claiming missing package provenance.
 Usage selection has a separate kernel-owned fixed `preferences/usage` namespace.
 Each read/save requires the current live kernel generation and exact primary TUI
 SessionManager, plus the actual registered extension `mh-usage` command. Public PSS must attest the exact usage-root DATA allow;
-wildcard/yolo/other namespaces cannot substitute. Explicit read/path-read/path-write
+wildcard/session/other namespaces cannot substitute. Explicit read/path-read/path-write
 restrictions still veto. Authority is checked before binding/filesystem inspection
 and again before publication. The boolean-only bounded record uses private modes,
 no links, one-use manager-bound CAS tickets, exclusive lock, temp file, atomic rename
@@ -217,8 +232,8 @@ through a helper or another executor. Resolve the named
 owner rather than disabling guards or forging metadata.
 
 Owners: [feature kernel](../lib/kernel/index.ts), [Root guard](../lib/guards/index.ts) and the authored
-[PSS patch](../patches/@gotgenes__pi-permission-system@42.0.2.patch), with child-control
-attestation in the authored [subagents patch](../patches/@gotgenes__pi-subagents@25.0.5.patch).
+[PSS patch](../patches/@gotgenes__pi-permission-system@46.1.1.patch), with child-control
+attestation in the authored [subagents patch](../patches/@gotgenes__pi-subagents@26.0.2.patch).
 Source declarations and offline SDK/Faux fixtures do not prove that installed
 dependencies are patched or a running session loaded them. Installation and an
 intentional fresh load must align source and public factories. Retired provenance

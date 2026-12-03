@@ -14,6 +14,7 @@ type Entry = {
   description: string
   group?: 'workflows'
   invoke: (ctx: ExtensionCommandContext) => Promise<boolean | void>
+  summarize: (ctx: ExtensionContext) => Promise<string | undefined>
 }
 // Native file extensions have independent module caches. Share only ephemeral
 // owner callbacks across those loaders, keyed by the exact public manager.
@@ -22,7 +23,7 @@ type Surfaces = WeakMap<ExtensionContext['sessionManager'], Map<string, Entry>>
 const globals = globalThis as typeof globalThis & { [ownersKey]?: Surfaces }
 const owners = (globals[ownersKey] ??= new WeakMap())
 
-const HUB_ORDER = ['mh-memory', 'tasks', 'queue', 'mh-rtk', 'usage', 'appearance'] as const
+const HUB_ORDER = ['mh-memory', 'tasks', 'queue', 'mh-rtk', 'usage', 'mh-skills', 'appearance'] as const
 const WORKFLOW_GROUP_LABEL = 'Workflows (Goal / Evidence / UX / Run) ▸'
 
 const DEFAULT_SURFACE_META: Record<string, { menuLabel: string; description: string }> = {
@@ -45,6 +46,10 @@ const DEFAULT_SURFACE_META: Record<string, { menuLabel: string; description: str
   usage: {
     menuLabel: 'Usage  open',
     description: 'Native usage bar, compact footer and quota status panel · /mh-usage',
+  },
+  'mh-skills': {
+    menuLabel: 'Learned Skills  status',
+    description: 'Project-scoped active learned procedure and review state · /mh-skills',
   },
   appearance: {
     menuLabel: 'Appearance  live',
@@ -215,6 +220,23 @@ function primary(ctx: ExtensionContext) {
   return !ctx.sessionManager.getHeader()?.parentSession
 }
 
+/** Register a strict standalone RPC slash-command input fallback when command expansion is off. */
+export function registerStandaloneRpcCommand(
+  pi: Pick<ExtensionAPI, 'on'>,
+  match: (trimmedLine: string) => string | undefined,
+  handler: (args: string, ctx: ExtensionContext) => Promise<void> | void,
+) {
+  pi.on('input', async (event, ctx) => {
+    if (ctx.mode !== 'rpc' || event.source !== 'rpc' || event.images?.length) return
+    const trimmed = event.text.replace(/\r?\n$/, '').replace(/^[ \t]+|[ \t]+$/g, '')
+    if (!trimmed || /[\r\n]/.test(trimmed)) return
+    const args = match(trimmed)
+    if (args === undefined) return
+    await handler(args, ctx)
+    return { action: 'handled' as const }
+  })
+}
+
 /** Register the SAME command handler, not a tool executor or a simulated slash message.
  * Entries belong to an active manager/session/generation and carry no workflow state.
  */
@@ -224,6 +246,7 @@ export function registerWorkflowCommand(
   command: Command,
   options?: {
     open?: (ctx: ExtensionCommandContext) => Promise<boolean | void> | boolean | void
+    summarize?: (ctx: ExtensionContext) => Promise<string | undefined> | string | undefined
     group?: 'workflows'
   },
 ) {
@@ -235,6 +258,7 @@ export function registerWorkflowCommand(
     'mh-run': 'Execution Run',
     'mh-rtk': 'RTK',
     'mh-memory': 'Managed Memory',
+    'mh-skills': 'Learned Skills',
   }
   const defaultGroup = ['mh-goal', 'mh-evidence', 'mh-ux', 'mh-run'].includes(name) ? 'workflows' : undefined
   registerWorkflowSurface(pi, {
@@ -242,6 +266,7 @@ export function registerWorkflowCommand(
     label: `${labels[name] ?? name} · /${name}`,
     group: options?.group ?? defaultGroup,
     open: options?.open ?? ((ctx) => command.handler('status', ctx)),
+    summarize: options?.summarize,
   })
 }
 
@@ -252,6 +277,7 @@ export interface WorkflowSurface {
   description?: string
   group?: 'workflows'
   open: (ctx: ExtensionCommandContext) => Promise<boolean | void> | boolean | void
+  summarize?: (ctx: ExtensionContext) => Promise<string | undefined> | string | undefined
 }
 
 /** Owners register navigation only; open must delegate their existing authorized handler. */
@@ -290,6 +316,21 @@ export function registerWorkflowSurface(pi: ExtensionAPI, surface: WorkflowSurfa
         )
           return
         return await surface.open(current)
+      },
+      async summarize(current) {
+        if (
+          !active ||
+          child ||
+          !primary(current) ||
+          (current.mode !== 'tui' && current.mode !== 'rpc') ||
+          !current.hasUI ||
+          current.sessionManager !== manager ||
+          manager.getSessionId() !== id ||
+          current.cwd !== cwd ||
+          entries.get(name) !== entry
+        )
+          return
+        return surface.summarize ? await surface.summarize(current) : undefined
       },
     }
     entries.set(name, entry)
@@ -346,60 +387,19 @@ export function registerWorkflowHub(pi: ExtensionAPI) {
     )
       child = true
   })
-  pi.registerCommand('mh', {
-    description:
-      'On-demand workflow control center; delegates status and actions to canonical feature owners',
-    async handler(args, ctx) {
-      if (retired || child || !primary(ctx) || ctx.mode !== 'tui' || !ctx.hasUI) return
-      const captured = generation
-      const id = ctx.sessionManager.getSessionId()
-      const stillValid = () =>
-        !retired &&
-        captured === generation &&
-        !child &&
-        primary(ctx) &&
-        ctx.mode === 'tui' &&
-        ctx.hasUI &&
-        ctx.sessionManager.getSessionId() === id
-      const openWorkflowsGroup = async (workflowEntries: Entry[]): Promise<boolean> => {
-        while (stillValid()) {
-          const backLabel = '← Back to /mh'
-          const picked = await selectHubMenu(
-            ctx,
-            'Mahiro Workflows · owner-authorized status & safe actions',
-            [
-              ...workflowEntries.map((entry) => ({
-                value: entry.label,
-                label: entry.menuLabel,
-                description: entry.description,
-              })),
-              {
-                value: backLabel,
-                label: '← Back to /mh  esc',
-                description: 'Return to Mahiro Control Center',
-              },
-            ],
-            { hint: '↑/↓ focus · Enter/Space select · Esc/← back' },
-          )
-          if (!stillValid()) return false
-          if (!picked || picked === backLabel) return true
-          const target = workflowEntries.find((candidate) => candidate.label === picked)
-          if (!target) return false
-          const reopenGroup = await target.invoke(ctx)
-          if (reopenGroup !== true) return false
-        }
-        return false
+  const runHub = async (args: string, ctx: ExtensionContext) => {
+    if (retired || child || !primary(ctx) || (ctx.mode !== 'tui' && ctx.mode !== 'rpc') || !ctx.hasUI) return
+    if (ctx.mode === 'rpc') {
+      const all = [...(owners.get(ctx.sessionManager)?.values() ?? [])]
+      if (!all.length) {
+        ctx.ui.notify(
+          'Workflow navigation unavailable; use the installed feature commands directly.',
+          'warning',
+        )
+        return
       }
       const query = args.trim().toLowerCase()
       if (query) {
-        const all = [...(owners.get(ctx.sessionManager)?.values() ?? [])]
-        if (query === 'workflows' || query === 'workflow') {
-          const wf = all.filter((entry) => entry.group === 'workflows')
-          if (wf.length) {
-            await openWorkflowsGroup(wf)
-            return
-          }
-        }
         const direct = all.find(
           (entry) =>
             entry.name.toLowerCase() === query ||
@@ -407,64 +407,176 @@ export function registerWorkflowHub(pi: ExtensionAPI) {
             entry.label.toLowerCase().startsWith(query),
         )
         if (direct) {
-          await direct.invoke(ctx)
+          let text: string | undefined
+          try {
+            text = await direct.summarize(ctx)
+          } catch (error) {
+            text = error instanceof Error ? error.message : 'Summary unavailable'
+          }
+          ctx.ui.notify(text || `${direct.label}: ${direct.description}`, 'info')
           return
         }
-      }
-      while (stillValid()) {
-        const rawEntries = [...(owners.get(ctx.sessionManager)?.values() ?? [])]
-        if (!rawEntries.length) {
-          ctx.ui.notify(
-            'Workflow navigation unavailable; use the installed feature commands directly.',
-            'warning',
-          )
-          return
-        }
-        const workflowEntries = rawEntries.filter((entry) => entry.group === 'workflows')
-        const groupWorkflows = workflowEntries.length > 1
-        const topEntries = (
-          groupWorkflows ? rawEntries.filter((entry) => entry.group !== 'workflows') : rawEntries
-        ).sort((a, b) => {
-          const ai = HUB_ORDER.indexOf(a.name as (typeof HUB_ORDER)[number])
-          const bi = HUB_ORDER.indexOf(b.name as (typeof HUB_ORDER)[number])
-          if (ai === -1 && bi === -1) return 0
-          if (ai === -1) return 1
-          if (bi === -1) return -1
-          return ai - bi
-        })
-        const options: HubMenuItem[] = [
-          ...topEntries.map((entry) => ({
-            value: entry.label,
-            label: entry.menuLabel,
-            description: entry.description,
-          })),
-          ...(groupWorkflows
-            ? [
-                {
-                  value: WORKFLOW_GROUP_LABEL,
-                  label: `Workflows  ${workflowEntries.length} surfaces ▸`,
-                  description: 'Goal, Code Evidence, UX Workflow and Execution Run controls',
-                },
-              ]
-            : []),
-        ].slice(0, 16)
-        const selected = await selectHubMenu(
-          ctx,
-          'Mahiro Control Center · owner-authorized status & controls',
-          options,
-          { hint: '↑/↓ focus · Enter/Space select · Esc close' },
+        ctx.ui.notify(
+          `Unknown Mahiro surface "${args.trim()}". Use /mh to list available surfaces.`,
+          'warning',
         )
-        if (!stillValid() || !selected) return
-        if (groupWorkflows && selected === WORKFLOW_GROUP_LABEL) {
-          const reopen = await openWorkflowsGroup(workflowEntries)
-          if (reopen) continue
+        return
+      }
+      const ordered = [...all].sort((a, b) => {
+        const ai = HUB_ORDER.indexOf(a.name as (typeof HUB_ORDER)[number])
+        const bi = HUB_ORDER.indexOf(b.name as (typeof HUB_ORDER)[number])
+        if (ai === -1 && bi === -1) return a.name.localeCompare(b.name)
+        if (ai === -1) return 1
+        if (bi === -1) return -1
+        return ai - bi
+      })
+      const rows = await Promise.all(
+        ordered.map(async (entry) => {
+          let detail: string | undefined
+          try {
+            detail = (await entry.summarize(ctx))?.split('\n')[0]?.trim()
+          } catch {
+            detail = undefined
+          }
+          return `- ${entry.label}: ${detail || entry.description}`
+        }),
+      )
+      ctx.ui.notify(
+        [
+          'Mahiro Control Center (T3 / RPC)',
+          ...rows,
+          'Commands: /mh <name> · /mh-memory [summary|status|palace] · /mh-todos [status] · /mh-goal [summary|status] · /mh-rtk [summary|status|gain]',
+        ].join('\n'),
+        'info',
+      )
+      return
+    }
+    const captured = generation
+    const id = ctx.sessionManager.getSessionId()
+    const stillValid = () =>
+      !retired &&
+      captured === generation &&
+      !child &&
+      primary(ctx) &&
+      ctx.mode === 'tui' &&
+      ctx.hasUI &&
+      ctx.sessionManager.getSessionId() === id
+    const openWorkflowsGroup = async (workflowEntries: Entry[]): Promise<boolean> => {
+      while (stillValid()) {
+        const backLabel = '← Back to /mh'
+        const picked = await selectHubMenu(
+          ctx,
+          'Mahiro Workflows · owner-authorized status & safe actions',
+          [
+            ...workflowEntries.map((entry) => ({
+              value: entry.label,
+              label: entry.menuLabel,
+              description: entry.description,
+            })),
+            {
+              value: backLabel,
+              label: '← Back to /mh  esc',
+              description: 'Return to Mahiro Control Center',
+            },
+          ],
+          { hint: '↑/↓ focus · Enter/Space select · Esc/← back' },
+        )
+        if (!stillValid()) return false
+        if (!picked || picked === backLabel) return true
+        const target = workflowEntries.find((candidate) => candidate.label === picked)
+        if (!target) return false
+        const reopenGroup = await target.invoke(ctx as ExtensionCommandContext)
+        if (reopenGroup !== true) return false
+      }
+      return false
+    }
+    const query = args.trim().toLowerCase()
+    if (query) {
+      const all = [...(owners.get(ctx.sessionManager)?.values() ?? [])]
+      if (query === 'workflows' || query === 'workflow') {
+        const wf = all.filter((entry) => entry.group === 'workflows')
+        if (wf.length) {
+          await openWorkflowsGroup(wf)
           return
         }
-        const entry = topEntries.find((candidate) => candidate.label === selected)
-        if (!entry) return
-        const reopen = await entry.invoke(ctx)
-        if (reopen !== true) return
       }
-    },
+      const direct = all.find(
+        (entry) =>
+          entry.name.toLowerCase() === query ||
+          entry.name.toLowerCase() === `mh-${query}` ||
+          entry.label.toLowerCase().startsWith(query),
+      )
+      if (direct) {
+        await direct.invoke(ctx as ExtensionCommandContext)
+        return
+      }
+    }
+    while (stillValid()) {
+      const rawEntries = [...(owners.get(ctx.sessionManager)?.values() ?? [])]
+      if (!rawEntries.length) {
+        ctx.ui.notify(
+          'Workflow navigation unavailable; use the installed feature commands directly.',
+          'warning',
+        )
+        return
+      }
+      const workflowEntries = rawEntries.filter((entry) => entry.group === 'workflows')
+      const groupWorkflows = workflowEntries.length > 1
+      const topEntries = (
+        groupWorkflows ? rawEntries.filter((entry) => entry.group !== 'workflows') : rawEntries
+      ).sort((a, b) => {
+        const ai = HUB_ORDER.indexOf(a.name as (typeof HUB_ORDER)[number])
+        const bi = HUB_ORDER.indexOf(b.name as (typeof HUB_ORDER)[number])
+        if (ai === -1 && bi === -1) return 0
+        if (ai === -1) return 1
+        if (bi === -1) return -1
+        return ai - bi
+      })
+      const options: HubMenuItem[] = [
+        ...topEntries.map((entry) => ({
+          value: entry.label,
+          label: entry.menuLabel,
+          description: entry.description,
+        })),
+        ...(groupWorkflows
+          ? [
+              {
+                value: WORKFLOW_GROUP_LABEL,
+                label: `Workflows  ${workflowEntries.length} surfaces ▸`,
+                description: 'Goal, Code Evidence, UX Workflow and Execution Run controls',
+              },
+            ]
+          : []),
+      ].slice(0, 16)
+      const selected = await selectHubMenu(
+        ctx,
+        'Mahiro Control Center · owner-authorized status & controls',
+        options,
+        { hint: '↑/↓ focus · Enter/Space select · Esc close' },
+      )
+      if (!stillValid() || !selected) return
+      if (groupWorkflows && selected === WORKFLOW_GROUP_LABEL) {
+        const reopen = await openWorkflowsGroup(workflowEntries)
+        if (reopen) continue
+        return
+      }
+      const entry = topEntries.find((candidate) => candidate.label === selected)
+      if (!entry) return
+      const reopen = await entry.invoke(ctx as ExtensionCommandContext)
+      if (reopen !== true) return
+    }
+  }
+  pi.registerCommand('mh', {
+    description:
+      'On-demand workflow control center; delegates status and actions to canonical feature owners',
+    handler: runHub,
   })
+  registerStandaloneRpcCommand(
+    pi,
+    (line) => {
+      const match = /^\/mh(?:[ \t]+([a-zA-Z0-9_-]{1,32}))?$/.exec(line)
+      return match ? (match[1] ?? '') : undefined
+    },
+    runHub,
+  )
 }

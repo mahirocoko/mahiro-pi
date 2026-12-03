@@ -658,7 +658,7 @@ test('RTK publishes initialized and committed active modes; decline/cancel never
   }
 })
 
-test('RTK unavailable initialization replaces old mode; off is explicit; non-TUI never publishes', async () => {
+test('RTK unavailable initialization replaces old mode; rpc publishes status and summary; headless never publishes', async () => {
   const f = statusFixture()
   try {
     const a = f.create()
@@ -672,12 +672,23 @@ test('RTK unavailable initialization replaces old mode; off is explicit; non-TUI
     off.runtime.initialize(f.ctx)
     assert.equal(f.statuses.get('mahiro-rtk'), 'RTK off')
     await off.emit('session_shutdown')
+    const rpc = f.create()
+    const rpcCtx = { ...f.ctx, mode: 'rpc' }
+    rpc.runtime.initialize(rpcCtx)
+    assert.equal(f.statuses.get('mahiro-rtk'), 'RTK off')
+    await rpc.command('summary', rpcCtx)
+    assert.match(f.notifications.at(-1).text, /RTK · mode off · seq 0/)
+    await rpc.command('status', rpcCtx)
+    assert.equal(JSON.parse(f.notifications.at(-1).text).mode, 'off')
+    await rpc.command('mode on 0', rpcCtx)
+    assert.equal(f.statuses.get('mahiro-rtk'), 'RTK on')
+    await rpc.emit('session_shutdown')
+    assert.equal(f.statuses.has('mahiro-rtk'), false)
     const count = f.calls.length
-    for (const mode of ['rpc', 'json', 'print']) {
+    for (const mode of ['json', 'print']) {
       const b = f.create(),
         ctx = { ...f.ctx, mode }
       b.runtime.initialize(ctx)
-      if (mode === 'rpc') await b.command('mode on 0', ctx)
       await b.emit('session_shutdown')
     }
     const noUI = f.create()

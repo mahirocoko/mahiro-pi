@@ -15,7 +15,9 @@ configuration. Pi package resource loading does not automatically install agent 
 The separate contributor-only [`check-upstream`](development.md#upstream-reviews)
 skill lives in `.agents/skills/` (with `.claude/skills/` symlinked for Claude Code),
 not the package skill resource. It reviews upstream changes and recommends
-bounded follow-ups without adopting them automatically.
+bounded follow-ups without adopting them automatically. Cross-agent symlinks
+(`.agents/skills/git-commit` and `.claude/skills/git-commit` -> `skills/git-commit`)
+share the commit skill across T3 providers while keeping `skills/` as the single source owner.
 
 ## Package roles
 

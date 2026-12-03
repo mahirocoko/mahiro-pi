@@ -1,3 +1,6 @@
+// Legacy ABI1 maintained-memory runtime (deprecated and frozen for existing
+// legacy profiles; active development and new features target ABI2 in
+// ./experimental-runtime.ts).
 import { readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -527,6 +530,9 @@ export function createAgentMemoryRuntime(pi: ExtensionAPI, config: RuntimeConfig
           historicalErasure: false,
           automatic: p.store.config().automatic,
           engineABI: 1,
+          deprecated: true,
+          deprecationNotice:
+            'ABI1 (legacy) is deprecated and frozen; migrate to ABI2 via standard installation or explicit profile engine selection.',
           publication: draft ? 'private-draft-not-published' : 'committed-head',
           contextActivation: 'next-primary-request',
         }

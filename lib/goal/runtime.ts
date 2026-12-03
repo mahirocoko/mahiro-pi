@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import {
   applyGoal,
@@ -21,6 +22,44 @@ export type GoalTool = (typeof goalTools)[number]
 const guardKey = Symbol.for('@mahirocoko/pi-guards:healthy-nodes')
 const section = 'mahiro_workflow_goal'
 const kickoffType = 'mahiro-goal-kickoff'
+const RPC_GOAL_STATUS = 'mahiro-goal'
+
+export function formatGoalRpcStatus(goal: WorkflowGoal | null): string | undefined {
+  if (!goal || goal.status === 'complete') return undefined
+  const required = goal.criteria.filter((c) => c.required)
+  const verified = required.filter((c) => c.status === 'verified').length
+  const blockers = goal.blockers.filter((b) => b.status === 'open').length
+  const title = stripVTControlCharacters(String(goal.objective ?? ''))
+    .replace(/[\x00-\x1f\x7f-\x9f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 36)
+  const dod = required.length ? ` (${verified}/${required.length} DoD)` : ''
+  const block = blockers ? ` · ${blockers} blocker${blockers === 1 ? '' : 's'}` : ''
+  return `Goal · ${goal.status}${dod}${block}${title ? ` · ${title}` : ''}`
+}
+
+export function formatGoalSummary(goal: WorkflowGoal | null): string {
+  if (!goal) return 'Goal · none active in this session. Use /mh-goal <objective> to create one.'
+  const required = goal.criteria.filter((c) => c.required)
+  const verified = required.filter((c) => c.status === 'verified').length
+  const blockers = goal.blockers.filter((b) => b.status === 'open').length
+  const objective = stripVTControlCharacters(String(goal.objective ?? ''))
+    .replace(/[\x00-\x1f\x7f-\x9f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120)
+  const next = stripVTControlCharacters(String(goal.nextAction ?? ''))
+    .replace(/[\x00-\x1f\x7f-\x9f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 100)
+  return [
+    `Goal · ${goal.status} (rev ${goal.revision}) · DoD ${verified}/${required.length} · ${blockers} open blockers`,
+    `Objective: ${objective}`,
+    `Phase: ${goal.phase || 'unset'}${next ? ` · Next: ${next}` : ''}`,
+  ].join('\n')
+}
 const safe = (value: unknown, max = 1000) =>
   String(value ?? '')
     .replace(/[\x00-\x1f\x7f-\x9f]/g, ' ')
@@ -62,16 +101,59 @@ export function createGoalRuntime(pi: ExtensionAPI) {
   let epoch = 0
   let runStarts = 0
   let pendingKickoff: { goalId: string; revision: number } | undefined
+  let rpcStatusCtx: ExtensionContext | undefined
   const views = new Map<string, View>()
+  const clearRpcStatus = () => {
+    const ctx = rpcStatusCtx
+    rpcStatusCtx = undefined
+    if (ctx && typeof ctx.ui?.setStatus === 'function') ctx.ui.setStatus(RPC_GOAL_STATUS, undefined)
+  }
+  const publishRpcStatus = (ctx: ExtensionContext, goal: WorkflowGoal | null) => {
+    if (
+      ctx.mode !== 'rpc' ||
+      !ctx.hasUI ||
+      typeof ctx.ui?.setStatus !== 'function' ||
+      ctx.sessionManager.getHeader()?.parentSession
+    )
+      return
+    const statusText = formatGoalRpcStatus(goal)
+    if (rpcStatusCtx && rpcStatusCtx.ui !== ctx.ui) clearRpcStatus()
+    rpcStatusCtx = statusText ? ctx : undefined
+    ctx.ui.setStatus(RPC_GOAL_STATUS, statusText)
+  }
   const invalidate = () => {
+    clearRpcStatus()
     epoch++
     pendingKickoff = undefined
     views.clear()
   }
+  const syncRpcStatus = async (ctx: ExtensionContext, capturedEpoch: number) => {
+    if (
+      ctx.mode !== 'rpc' ||
+      !ctx.hasUI ||
+      typeof ctx.ui?.setStatus !== 'function' ||
+      ctx.sessionManager.getHeader()?.parentSession
+    )
+      return
+    try {
+      const view = await read(ctx, false)
+      if (epoch !== capturedEpoch) return
+      publishRpcStatus(ctx, goalAt(view.state, view.binding))
+    } catch {
+      if (epoch === capturedEpoch) publishRpcStatus(ctx, null)
+    }
+  }
   pi.on('session_before_switch', invalidate)
   pi.on('session_before_fork', invalidate)
   pi.on('session_before_tree', invalidate)
-  pi.on('session_start', invalidate)
+  pi.on('session_start', (_event, ctx) => {
+    invalidate()
+    void syncRpcStatus(ctx, epoch)
+  })
+  pi.on('session_tree', (_event, ctx) => {
+    invalidate()
+    void syncRpcStatus(ctx, epoch)
+  })
   pi.on('session_shutdown', invalidate)
   function capture(name: GoalTool, ctx: ExtensionContext, signal?: AbortSignal) {
     const binding = resolveGoalBinding(ctx.cwd)
@@ -179,7 +261,9 @@ export function createGoalRuntime(pi: ExtensionAPI) {
       if (Object.hasOwn(args, 'goal_id'))
         throw new Error('Explicit Goal ID unsupported for get; reads select the current session only')
       const view = await read(ctx, true, signal)
-      return output(goalAt(view.state, view.binding))
+      const current = goalAt(view.state, view.binding)
+      publishRpcStatus(ctx, current)
+      return output(current)
     }
     const access = capture(name, ctx, signal)
     await access.authorize()
@@ -217,6 +301,16 @@ export function createGoalRuntime(pi: ExtensionAPI) {
       access.assertCurrent,
     )
     views.delete(access.binding.sessionId)
+    publishRpcStatus(
+      ctx,
+      name === 'mh_clear_goal'
+        ? current?.sessionId === access.binding.sessionId && current?.id === result.id
+          ? null
+          : current
+        : result.sessionId === access.binding.sessionId
+          ? result
+          : current,
+    )
     return name === 'mh_clear_goal'
       ? { cleared_goal_id: result.id, cleared_revision: result.revision }
       : output(result)
@@ -224,10 +318,12 @@ export function createGoalRuntime(pi: ExtensionAPI) {
   async function command(input: string, ctx: ExtensionContext) {
     const text = input.trim()
     if (['help', '-h', '--help'].includes(text))
-      return 'Mahiro Goal: <objective> (create and start when idle) | status | list | revise <revision> <objective> | move <id> <revision> | pause | resume | next <text> | phase <text> | evidence <criterion> <text> | verify <criterion> [note] | resolve <blocker> | rule add/update/remove <revision> ... | complete [--force] | clear [<id> <revision>]. All human mutations require UI confirmation. Cross-project moves and force-unlock unsupported.'
+      return 'Mahiro Goal: <objective> (create and start when idle) | status | summary | list | revise <revision> <objective> | move <id> <revision> | pause | resume | next <text> | phase <text> | evidence <criterion> <text> | verify <criterion> [note] | resolve <blocker> | rule add/update/remove <revision> ... | complete [--force] | clear [<id> <revision>]. All human mutations require UI confirmation. Cross-project moves and force-unlock unsupported.'
     const idleRun = ctx.isIdle() ? runStarts : undefined
     const view = await read(ctx, true)
     const current = goalAt(view.state, view.binding)
+    publishRpcStatus(ctx, current)
+    if (text === 'summary') return formatGoalSummary(current)
     if (!text || ['status', 'show'].includes(text)) return JSON.stringify(output(current), null, 2)
     if (text === 'list')
       return JSON.stringify(
@@ -350,6 +446,16 @@ export function createGoalRuntime(pi: ExtensionAPI) {
       access.assertCurrent,
     )
     views.delete(access.binding.sessionId)
+    publishRpcStatus(
+      ctx,
+      op === 'clear'
+        ? target?.sessionId === access.binding.sessionId
+          ? null
+          : current
+        : result.sessionId === access.binding.sessionId
+          ? result
+          : current,
+    )
     if (startsWork) {
       let receipt: typeof pendingKickoff
       try {

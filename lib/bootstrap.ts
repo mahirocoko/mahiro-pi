@@ -822,23 +822,23 @@ export const assertBootstrapNativeContract = (
 ) => {
   if (
     !object(metadata) ||
-    metadata.dependencies?.['@gotgenes/pi-subagents'] !== '25.0.5' ||
-    metadata.dependencies?.['@gotgenes/pi-permission-system'] !== '42.0.2' ||
+    metadata.dependencies?.['@gotgenes/pi-subagents'] !== '26.0.2' ||
+    metadata.dependencies?.['@gotgenes/pi-permission-system'] !== '46.1.1' ||
     JSON.stringify(metadata.pi?.extensions?.slice(0, 2)) !==
       JSON.stringify(['./lib/guards/bootstrap.ts', './lib/guards/index.ts'])
   )
     throw new Error('Canonical Pi pins/ordered guards mismatch')
   if (
     !/^[a-f0-9]{64}$/.test(patchHash) ||
-    !workspace.includes("'@gotgenes/pi-subagents@25.0.5': patches/@gotgenes__pi-subagents@25.0.5.patch") ||
+    !workspace.includes("'@gotgenes/pi-subagents@26.0.2': patches/@gotgenes__pi-subagents@26.0.2.patch") ||
     !lock.includes(`hash: ${patchHash}`) ||
     (permissionPatchHash !== undefined &&
       (!/^[a-f0-9]{64}$/.test(permissionPatchHash) ||
         !workspace.includes(
-          "'@gotgenes/pi-permission-system@42.0.2': patches/@gotgenes__pi-permission-system@42.0.2.patch",
+          "'@gotgenes/pi-permission-system@46.1.1': patches/@gotgenes__pi-permission-system@46.1.1.patch",
         ) ||
         !lock.includes(
-          `hash: ${permissionPatchHash}\n    path: patches/@gotgenes__pi-permission-system@42.0.2.patch`,
+          `hash: ${permissionPatchHash}\n    path: patches/@gotgenes__pi-permission-system@46.1.1.patch`,
         )))
   )
     throw new Error('Canonical patch provenance mismatch')
@@ -852,9 +852,9 @@ export const inspectBootstrap = (
   const adapter = product
   const modules = r.dependencyModules ?? join(product, 'node_modules')
   const meta = readJson(join(adapter, 'package.json'))
-  const patch = readBootstrapFile(join(adapter, 'patches/@gotgenes__pi-subagents@25.0.5.patch'))
+  const patch = readBootstrapFile(join(adapter, 'patches/@gotgenes__pi-subagents@26.0.2.patch'))
   const permissionPatch = readBootstrapFile(
-    join(adapter, 'patches/@gotgenes__pi-permission-system@42.0.2.patch'),
+    join(adapter, 'patches/@gotgenes__pi-permission-system@46.1.1.patch'),
   )
   const lock = readBootstrapFile(join(adapter, 'pnpm-lock.yaml'))
   const workspace = readBootstrapFile(join(adapter, 'pnpm-workspace.yaml'))
@@ -869,8 +869,8 @@ export const inspectBootstrap = (
     patchHash: patch.hash,
   }
   for (const [name, version, key] of [
-    ['@gotgenes/pi-subagents', '25.0.5', 'subagents'],
-    ['@gotgenes/pi-permission-system', '42.0.2', 'permissions'],
+    ['@gotgenes/pi-subagents', '26.0.2', 'subagents'],
+    ['@gotgenes/pi-permission-system', '46.1.1', 'permissions'],
   ] as const) {
     const link = join(modules, name)
     if (!existsSync(link))
@@ -899,7 +899,7 @@ export const inspectBootstrap = (
     if (key === 'subagents')
       run(
         'git',
-        ['apply', '--reverse', '--check', join(adapter, 'patches/@gotgenes__pi-subagents@25.0.5.patch')],
+        ['apply', '--reverse', '--check', join(adapter, 'patches/@gotgenes__pi-subagents@26.0.2.patch')],
         root,
         { ...process.env, GIT_CEILING_DIRECTORIES: dirname(root) },
       )
@@ -1159,8 +1159,8 @@ export const inspectBootstrap = (
   }
   const skillPolicy = r.components.skillPolicy ? inspectSetup(r.agentDir) : null
   // Structural installation preconditions, not a policy resolver. Runtime queries
-  // remain exclusively with the public Root permission service. PSS 42.0.2's
-  // documented unset universal fallback is ask (yolo may promote ask, never deny).
+  // remain exclusively with the public Root permission service. PSS 46.1.1's
+  // documented unset universal fallback is ask (session auto-approve answers asks at the gate, never rewrites deny or recorded policy).
   let installationPolicy: string | undefined
   let removedDefaultDeny = false
   let featureInstallation: BootstrapPlan['featureInstallation'] = null
