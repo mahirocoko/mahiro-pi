@@ -608,3 +608,98 @@ test('workflow tool renderers surface specific call metadata and result summarie
   assert.equal(readOut[1], '  path: history/session.json · recordId: rec-1 · sourceKind: letta_message')
   assert.ok(readOut.includes('  │ Line 1 quote'))
 })
+
+test('agent_memory_read renders Read-style summaries across file, directory, query, topic, and missing reads', async () => {
+  await initializeWorkflowUI()
+  const readRenderer = workflowRenderers('agent_memory_read')
+
+  const fileOut = readRenderer.renderResult!(
+    {
+      content: [],
+      details: { path: 'Core.md', hash: 'a'.repeat(64), text: 'Line 1\nLine 2\nLine 3\n', truncated: false },
+    } as any,
+    { expanded: false, isPartial: false },
+    theme,
+    context,
+  ).render(120)
+  assert.ok(fileOut.includes('  Read 3 lines'))
+
+  const partialFileOut = readRenderer.renderResult!(
+    {
+      content: [],
+      details: {
+        path: 'reference/large.md',
+        hash: 'a'.repeat(64),
+        text: 'Partial\n',
+        truncated: true,
+        offset: 4096,
+      },
+    } as any,
+    { expanded: false, isPartial: false },
+    theme,
+    context,
+  ).render(120)
+  assert.ok(partialFileOut.includes('  Read 1 line (partial, from 4096)'))
+
+  const missingOut = readRenderer.renderResult!(
+    {
+      content: [],
+      details: { path: 'system/prefs', missing: true, suggestions: ['system/prefs.md'] },
+    } as any,
+    { expanded: false, isPartial: false },
+    theme,
+    context,
+  ).render(120)
+  assert.ok(missingOut.includes('  Missing path · did you mean system/prefs.md'))
+
+  const dirOut = readRenderer.renderResult!(
+    {
+      content: [],
+      details: {
+        directory: 'reference',
+        index: { path: 'reference/index.md', text: '# Reference\n' },
+        entries: [{ path: 'reference/a.md' }, { path: 'reference/b.md' }],
+        directories: [{ path: 'reference/sub' }],
+        total: 5,
+      },
+    } as any,
+    { expanded: false, isPartial: false },
+    theme,
+    context,
+  ).render(120)
+  assert.ok(dirOut.includes('  Read index + 2 files, 1 dir (showing 2 of 5)'))
+
+  const queryOut = readRenderer.renderResult!(
+    {
+      content: [],
+      details: {
+        query: 'matcha',
+        complete: true,
+        outcome: 'matches',
+        results: [
+          { path: 'system/human/identity.md', offset: 12 },
+          { path: 'reference/tea.md', offset: 0 },
+          { path: 'global/a.md', offset: 0 },
+          { path: 'global/b.md', offset: 0 },
+        ],
+      },
+    } as any,
+    { expanded: false, isPartial: false },
+    theme,
+    context,
+  ).render(120)
+  assert.ok(queryOut.includes('  4 matches'))
+  assert.ok(queryOut.includes('  • system/human/identity.md (offset 12)'))
+  assert.ok(queryOut.includes('    … (1 more matches)'))
+
+  const topicOut = readRenderer.renderResult!(
+    {
+      content: [],
+      details: { topic: '', entries: [{ topic: 'system/human', files: 2 }], total: 1 },
+    } as any,
+    { expanded: false, isPartial: false },
+    theme,
+    context,
+  ).render(120)
+  assert.ok(topicOut.includes('  1 namespace'))
+})

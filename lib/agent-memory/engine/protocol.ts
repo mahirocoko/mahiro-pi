@@ -200,6 +200,7 @@ export interface Operations {
         | 'migrate-v2'
         | 'migration-export'
         | 'cleanup'
+        | 'cleanup-episodes'
       project: string
       revision?: string
       paths?: string[]
@@ -222,6 +223,12 @@ export interface Operations {
             reclaimedDrafts: number
             reclaimedJournals: number
             reclaimedBlobs: number
+            reclaimedEpisodes: number
+          }
+        }
+      | {
+          cleanupEpisodes: {
+            reclaimedEpisodes: number
           }
         }
   }
@@ -552,7 +559,9 @@ export function validateInput(method: Method, input: unknown) {
       method !== 'conflicts' &&
       !(
         method === 'manage' &&
-        ['doctor', 'palace', 'init-project', 'migrate-v2', 'cleanup'].includes(input.action as string)
+        ['doctor', 'palace', 'init-project', 'migrate-v2', 'cleanup', 'cleanup-episodes'].includes(
+          input.action as string,
+        )
       ) &&
       (typeof input.revision !== 'string' || !/^[a-f0-9]{40,64}$/.test(input.revision))
     )
@@ -568,12 +577,13 @@ export function validateInput(method: Method, input: unknown) {
         'migrate-v2',
         'migration-export',
         'cleanup',
+        'cleanup-episodes',
       ].includes(input.action as string)
     )
       throw Error('Invalid management action')
     if (
       method === 'manage' &&
-      input.action === 'cleanup' &&
+      (input.action === 'cleanup' || input.action === 'cleanup-episodes') &&
       (input.revision !== undefined ||
         input.paths !== undefined ||
         input.sources !== undefined ||

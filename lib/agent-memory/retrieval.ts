@@ -155,11 +155,11 @@ const queryStopwords = new Set([
   'with',
   'and',
 ])
+const wordSegmenter = new Intl.Segmenter('th', { granularity: 'word' })
+const graphemeSegmenter = new Intl.Segmenter('th', { granularity: 'grapheme' })
 const segmentTerms = (value: string) => [
   ...new Set(
-    [...new Intl.Segmenter('th', { granularity: 'word' }).segment(fold(value))]
-      .filter((part) => part.isWordLike)
-      .map((part) => part.segment),
+    [...wordSegmenter.segment(fold(value))].filter((part) => part.isWordLike).map((part) => part.segment),
   ),
 ]
 const termsFor = (query: string) => {
@@ -439,15 +439,24 @@ function searchable(text: string) {
   let folded = ''
   const starts: number[] = []
   let point = 0
-  for (const part of new Intl.Segmenter('th', {
-    granularity: 'grapheme',
-  }).segment(text)) {
+  for (const part of graphemeSegmenter.segment(text)) {
     const normalized = fold(part.segment)
     folded += normalized
     for (let i = 0; i < normalized.length; i++) starts.push(point)
     point += [...part.segment].length
   }
   return { folded, starts }
+}
+export function topicMatchingPaths(paths: readonly string[], topic: string): string[] {
+  return paths.filter(
+    (path) =>
+      topic === '*' ||
+      topicFor(path) === topic ||
+      (topic.startsWith('projects/') &&
+        !topic.endsWith('/system') &&
+        !topic.endsWith('/reference') &&
+        path.startsWith(`${topic}/`)),
+  )
 }
 function retrieveMemoryImpl(
   files: Record<string, MemoryFile>,
@@ -459,25 +468,15 @@ function retrieveMemoryImpl(
     const entries =
       selection.topic === ''
         ? topicMetadata(paths)
-        : paths
-            .filter(
-              (path) =>
-                selection.topic === '*' ||
-                topicFor(path) === selection.topic ||
-                (selection.topic.startsWith('projects/') &&
-                  !selection.topic.endsWith('/system') &&
-                  !selection.topic.endsWith('/reference') &&
-                  path.startsWith(`${selection.topic}/`)),
-            )
-            .map((path) => {
-              const meta = extractFrontmatterAndLinks(files[path].text)
-              return {
-                path,
-                ...(meta.name ? { name: meta.name } : {}),
-                ...(meta.description ? { description: meta.description } : {}),
-                ...(meta.links.length ? { links: meta.links } : {}),
-              }
-            })
+        : topicMatchingPaths(paths, selection.topic).map((path) => {
+            const meta = extractFrontmatterAndLinks(files[path].text)
+            return {
+              path,
+              ...(meta.name ? { name: meta.name } : {}),
+              ...(meta.description ? { description: meta.description } : {}),
+              ...(meta.links.length ? { links: meta.links } : {}),
+            }
+          })
     return {
       discoveryVersion,
       topic: selection.topic,

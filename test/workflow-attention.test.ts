@@ -6,6 +6,7 @@ import {
   workflowAttention,
   WORKFLOW_ATTENTION_WIDGET,
 } from '../lib/workflow-attention.ts'
+import { createMemoryFailureNoticeTracker } from '../lib/agent-memory/failure-notices.ts'
 
 function harness(sharedUI?: any) {
   const events = new Map<string, ((...args: any[]) => any)[]>()
@@ -73,6 +74,18 @@ test('attention uses actual nested owner output shapes and fixed safe wording on
   )
   assert.equal(workflowAttention('memory', { readiness: 'Denied' }), 'readiness denied')
   assert.equal(workflowAttention('memory', { freshness: 'stale' }), 'retained view stale')
+  assert.equal(
+    workflowAttention('memory', { publicationBlocker: 'pending-publication', healthy: true }),
+    'pending publication',
+  )
+  assert.equal(
+    workflowAttention('memory', { publicationBlocker: 'operation-lock', healthy: true }),
+    'operation lock retained',
+  )
+  assert.equal(
+    workflowAttention('memory', { savedProposal: 'proposal-id', committed: false, healthy: true }),
+    'saved proposal retained',
+  )
   assert.equal(
     workflowAttention('memory', { latestAttempt: { outcome: 'integration-unavailable' } }),
     'latest attempt: integration-unavailable',
@@ -222,4 +235,18 @@ test('source registrations observe only returned authorized owner results, not e
     helper,
     /node:fs|readFile|writeFile|executeTool\(|sendUserMessage\(|appendEntry\(|setInterval\(|setTimeout\(/,
   )
+})
+
+test('failure notice tracker deduplicates repeated failures per scope and re-arms after recovery', () => {
+  const tracker = createMemoryFailureNoticeTracker()
+  const first = tracker.report('session-a', 'worker-conflict')
+  assert.match(first ?? '', /conflict/i)
+  assert.equal(tracker.report('session-a', 'worker-conflict'), null)
+  const changed = tracker.report('session-a', 'worker-deadline')
+  assert.match(changed ?? '', /timed out/i)
+  assert.ok(tracker.report('session-b', 'worker-deadline'))
+  tracker.clear('session-a')
+  assert.ok(tracker.report('session-a', 'worker-deadline'))
+  tracker.clear()
+  assert.ok(tracker.report('session-b', 'worker-deadline'))
 })

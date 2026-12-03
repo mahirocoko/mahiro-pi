@@ -880,6 +880,7 @@ export function createMemoryStore(
         reclaimedDrafts,
         reclaimedJournals: 0,
         reclaimedBlobs: 0,
+        reclaimedEpisodes: 0,
       }
     },
     integrate(v: View, reviewed: string[] = [], options?: { allowShrink?: boolean }) {

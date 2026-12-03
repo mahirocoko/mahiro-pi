@@ -5166,3 +5166,212 @@ test('create automatically reclaims committed and expired non-conflict drafts pl
     await f.close()
   }
 })
+
+test('ABI2 query batches blobs and topic returns frontmatter metadata for only the requested page', async () => {
+  const f = fixture(0)
+  try {
+    const view = f.store.createView('project', 120000, true)
+    for (let i = 0; i < 40; i++) {
+      const slug = `item-${String(i).padStart(2, '0')}`
+      const body =
+        `---\nname: Item ${i}\ndescription: Topic summary ${i}\n---\n` +
+        `# Item ${i}\n${i === 39 ? 'MATCHA_NEEDLE\n' : 'Regular note.\n'}[[Core.md]]\n`
+      f.store.edit(view, `reference/${slug}.md`, null, body, [])
+    }
+    f.store.integrate(view)
+    await f.engine.request(
+      'headRead',
+      { project: 'project', shared: true, selection: { path: 'Core.md' } },
+      f.context,
+    )
+
+    const beforeQuery = await f.engine.request('stats', {}, f.context)
+    const queried = (await f.engine.request(
+      'headRead',
+      { project: 'project', shared: true, selection: { query: 'MATCHA_NEEDLE', limit: 8 } },
+      f.context,
+    )) as { complete: boolean; outcome: string; results: { path: string }[] }
+    const afterQuery = await f.engine.request('stats', {}, f.context)
+    assert.equal(queried.complete, true)
+    assert.equal(queried.outcome, 'matches')
+    assert.deepEqual(
+      queried.results.map((r) => r.path),
+      ['reference/item-39.md'],
+    )
+    assert.ok(afterQuery.gitCalls - beforeQuery.gitCalls <= 8, 'batched query uses <= 8 git calls')
+
+    const beforeTopic = await f.engine.request('stats', {}, f.context)
+    const selection = { topic: 'reference', offset: 10, limit: 10 }
+    const topicReply = (await f.engine.request(
+      'headRead',
+      { project: 'project', shared: true, selection },
+      f.context,
+    )) as Record<string, unknown>
+    const afterTopic = await f.engine.request('stats', {}, f.context)
+    const {
+      revision: _rev,
+      baseRevision: _base,
+      currentRevision: _cur,
+      basis: _basis,
+      freshness: _fresh,
+      ...topicBody
+    } = topicReply
+    const parsedSelection = parseMemoryRead(selection)
+    assert.equal(parsedSelection.mode, 'topic')
+    const expectedTopic = retrieveMemory(f.store.snapshot().files, parsedSelection)
+    assert.deepEqual(topicBody, expectedTopic)
+    const topicEntries = (
+      topicReply as { entries: { name?: string; description?: string; links?: string[] }[] }
+    ).entries
+    assert.equal(topicEntries.length, 10)
+    assert.equal(topicEntries[0]?.name, 'Item 10')
+    assert.equal(topicEntries[0]?.description, 'Topic summary 10')
+    assert.deepEqual(topicEntries[0]?.links, ['Core.md'])
+    for (let i = 0; i < 40; i++) {
+      const path = `reference/item-${String(i).padStart(2, '0')}.md`
+      const reads = (afterTopic.blobReads[path] ?? 0) - (beforeTopic.blobReads[path] ?? 0)
+      assert.equal(reads, i >= 10 && i < 20 ? 1 : 0, `topic reads only requested page: ${path}`)
+    }
+  } finally {
+    await f.close()
+  }
+})
+
+test('palaceStructure and knowledgeHistory batch Git reads without per-item spawns', async () => {
+  const f = fixture(0)
+  try {
+    const view = f.store.createView('project', 120000, true)
+    for (let i = 0; i < 20; i++) {
+      f.store.edit(view, `projects/project/reference/doc-${i}.md`, null, `# Doc ${i}\nContent ${i}\n`, [])
+    }
+    f.store.integrate(view)
+    for (let i = 0; i < 10; i++) f.git('commit', '--allow-empty', '-m', `Batch history ${i}`)
+
+    const { configHash } = await f.engine.request('config', {}, f.context)
+    const head = f.git('rev-parse', 'HEAD')
+    await f.engine.request(
+      'headRead',
+      { project: 'project', shared: true, selection: { path: 'Core.md' } },
+      f.context,
+    )
+
+    const beforePalace = await f.engine.request('stats', {}, f.context)
+    const structure = await f.engine.request(
+      'palaceStructure',
+      { project: 'project', expectedConfigHash: configHash },
+      f.context,
+    )
+    const afterPalace = await f.engine.request('stats', {}, f.context)
+    assert.equal(structure.files.length, 22)
+    assert.ok(
+      afterPalace.gitCalls - beforePalace.gitCalls <= 8,
+      'batched palaceStructure uses <= 8 git calls',
+    )
+    assert.deepEqual(afterPalace.blobReads, beforePalace.blobReads)
+
+    const beforeHistory = await f.engine.request('stats', {}, f.context)
+    const history = await f.engine.request(
+      'knowledgeHistory',
+      { project: 'project', expectedRevision: head, expectedConfigHash: configHash, offset: 0 },
+      f.context,
+    )
+    const afterHistory = await f.engine.request('stats', {}, f.context)
+    assert.equal(history.entries.length, 12)
+    assert.equal(history.entries[0]?.subject, 'Batch history 9')
+    assert.equal(history.entries[0]?.changedFiles, 0)
+    assert.ok(
+      afterHistory.gitCalls - beforeHistory.gitCalls <= 16,
+      'batched knowledgeHistory avoids 2*N spawns',
+    )
+  } finally {
+    await f.close()
+  }
+})
+
+test('cleanup and cleanup-episodes reclaim reviewed and forgotten episode files while respecting canonical locks', async () => {
+  const f = fixture(0)
+  try {
+    const makeEpisode = (label: string): Episode => ({
+      id: digest(`reclaim-${label}`),
+      project: 'project',
+      session: 'primary',
+      evidence: 'observed-native-unverified',
+      observedAt: '2026-10-01T00:00:00.000Z',
+      entryHash: digest(`entry-${label}`),
+      input: { text: label, source: 'rpc' },
+      actions: [{ text: 'done' }],
+      results: [],
+      outcome: 'completed',
+    })
+    const reviewedEp = makeEpisode('reviewed')
+    const forgottenEp = makeEpisode('forgotten')
+    const activeEp = makeEpisode('active')
+    for (const episode of [reviewedEp, forgottenEp, activeEp])
+      assert.deepEqual(await f.engine.request('observe', { episode }, f.context), { recorded: true })
+
+    const view = await f.engine.request('create', { project: 'project' }, f.context)
+    await f.engine.request('ready', { view: view.view }, f.context)
+    const prepared = await f.engine.request(
+      'prepare',
+      { view: view.view, reviewed: [reviewedEp.id] },
+      f.context,
+    )
+    assert.ok('plan' in prepared)
+    assert.equal(
+      (await new MemoryPublisher(f.engine, f.env).publish(prepared.plan, f.context)).stage,
+      'reconciled_committed',
+    )
+
+    const forgottenPlan = await f.engine.request(
+      'manage',
+      {
+        action: 'forget',
+        project: 'project',
+        revision: f.store.snapshot().revision,
+        paths: [],
+        sources: [forgottenEp.id],
+      },
+      f.context,
+    )
+    assert.ok('plan' in forgottenPlan)
+    assert.equal(
+      (await new MemoryPublisher(f.engine, f.env).publish(forgottenPlan.plan, f.context)).stage,
+      'reconciled_committed',
+    )
+
+    const epFile = (ep: Episode) => join(f.root, '.episodes', `${ep.id}.json`)
+    assert.equal(existsSync(epFile(reviewedEp)), true)
+    assert.equal(existsSync(epFile(forgottenEp)), true)
+    assert.equal(existsSync(epFile(activeEp)), true)
+
+    const lockDir = join(f.root, '.lock')
+    mkdirSync(lockDir, { mode: 0o700 })
+    const lockedRes = await f.engine.request(
+      'manage',
+      { action: 'cleanup-episodes', project: 'project' },
+      f.context,
+    )
+    assert.deepEqual(lockedRes, { cleanupEpisodes: { reclaimedEpisodes: 0 } })
+    assert.equal(existsSync(epFile(reviewedEp)), true)
+    rmSync(lockDir, { recursive: true })
+
+    const epRes = await f.engine.request(
+      'manage',
+      { action: 'cleanup-episodes', project: 'project' },
+      f.context,
+    )
+    assert.deepEqual(epRes, { cleanupEpisodes: { reclaimedEpisodes: 2 } })
+    assert.equal(existsSync(epFile(reviewedEp)), false)
+    assert.equal(existsSync(epFile(forgottenEp)), false)
+    assert.equal(existsSync(epFile(activeEp)), true)
+
+    writeFileSync(epFile(reviewedEp), `${JSON.stringify(reviewedEp)}\n`, { mode: 0o600 })
+    const cleanRes = await f.engine.request('manage', { action: 'cleanup', project: 'project' }, f.context)
+    assert.ok('cleanup' in cleanRes)
+    assert.equal(cleanRes.cleanup.reclaimedEpisodes, 1)
+    assert.equal(existsSync(epFile(reviewedEp)), false)
+    assert.equal(existsSync(epFile(activeEp)), true)
+  } finally {
+    await f.close()
+  }
+})

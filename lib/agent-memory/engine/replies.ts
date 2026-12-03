@@ -486,13 +486,21 @@ export function validateReply(method: Method, inputValue: unknown, value: unknow
           'reclaimedDrafts',
           'reclaimedJournals',
           'reclaimedBlobs',
+          'reclaimedEpisodes',
         ])
         ensure(
           cleanup.cleaned === true &&
             integer(cleanup.reclaimedDrafts) &&
             integer(cleanup.reclaimedJournals) &&
-            integer(cleanup.reclaimedBlobs),
+            integer(cleanup.reclaimedBlobs) &&
+            integer(cleanup.reclaimedEpisodes),
         )
+        return
+      }
+      if (method === 'manage' && input.action === 'cleanup-episodes') {
+        const outer = shape(value, ['cleanupEpisodes'])
+        const cleanupEpisodes = shape(outer.cleanupEpisodes, ['reclaimedEpisodes'])
+        ensure(integer(cleanupEpisodes.reclaimedEpisodes))
         return
       }
       if (objectShape(value, ['savedProposal', 'committed']) && Object.hasOwn(value, 'savedProposal')) {
@@ -1086,7 +1094,16 @@ export function validateReply(method: Method, inputValue: unknown, value: unknow
             v.entries.length <= selection.limit,
         )
         if (selection.topic === '') topics(v.entries, 32)
-        else for (const e of v.entries) ensure(paths([shape(e, ['path']).path], 1))
+        else {
+          for (const entry of v.entries) {
+            const e = shape(entry, ['path', 'name', 'description', 'links'], ['path'])
+            ensure(paths([e.path], 1))
+            if (e.name !== undefined) ensure(text(e.name, 512))
+            if (e.description !== undefined) ensure(text(e.description, 4096))
+            if (e.links !== undefined)
+              ensure(Array.isArray(e.links) && e.links.every((link) => text(link, 512)))
+          }
+        }
         if (v.nextOffset !== undefined) ensure(integer(v.nextOffset))
         return
       }

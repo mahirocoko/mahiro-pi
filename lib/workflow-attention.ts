@@ -50,6 +50,10 @@ export function workflowAttention(feature: AttentionFeature, result: unknown): s
     if (data.readiness === 'Denied') return 'readiness denied'
     if (data.storage === 'unavailable') return 'storage unavailable'
     if (data.freshness === 'stale') return 'retained view stale'
+    if (data.publicationBlocker === 'pending-publication') return 'pending publication'
+    if (data.publicationBlocker === 'operation-lock') return 'operation lock retained'
+    if (typeof data.savedProposal === 'string' && data.savedProposal.length > 0 && data.committed === false)
+      return 'saved proposal retained'
     if (
       data.state === 'conflict' ||
       data.draft === 'conflict' ||

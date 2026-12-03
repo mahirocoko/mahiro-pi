@@ -31,6 +31,7 @@ import { allowedDirectory, allowedPath, ensureTieredFrontmatter } from './engine
 import { extractFrontmatterAndLinks } from './retrieval.ts'
 import type { EngineWorkerValue, MemoryABIV2 } from './experimental-contracts.ts'
 import { memoryCurationDoctrine } from './guidance.ts'
+import { createMemoryFailureNoticeTracker, type MemoryFailureKind } from './failure-notices.ts'
 import { buildMemoryInvocationContext, type MemoryProjectionReceipt } from './invocation-context.ts'
 import type { KnowledgeHistory } from './knowledge-history.ts'
 import { isOfflineMaintenanceSession, reportOfflineMaintenanceProgress } from './offline-bootstrap.ts'
@@ -263,6 +264,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
     | undefined
   let pending: PendingEpisode | undefined
   const reflection = createReflectionWindow()
+  const failureNotices = createMemoryFailureNoticeTracker()
   let reflectionFence:
     | {
         token: number
@@ -417,6 +419,15 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
     statusContext = ctx
     ctx.ui.setStatus('mahiro-memory', formatReflectionStatus(mode, steps))
   }
+  const notifyFailure = (ctx: ExtensionContext, kind: MemoryFailureKind) => {
+    if (!active || !isPrimaryTui(ctx)) return
+    const message = failureNotices.report(ctx.sessionManager.getSessionId(), kind)
+    if (message && typeof ctx.ui.notify === 'function') ctx.ui.notify(message, 'warning')
+  }
+  const clearFailureNotice = (ctx: ExtensionContext) => {
+    if (!isPrimaryTui(ctx)) return
+    failureNotices.clear(ctx.sessionManager.getSessionId())
+  }
   const publishInitialStatus = (ctx: ExtensionContext) => {
     if (!isPrimaryTui(ctx) || !binding) return
     try {
@@ -499,6 +510,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
     // Even an already-draining terminal transition revokes pending tree/start rebinds.
     bindingSerial++
     treeResume = undefined
+    failureNotices.clear()
     clearStatus()
     if (retirement) return retirement
     const viewerDrain = closeViewer()
@@ -1579,6 +1591,10 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
             retireDrain(drainId)
             if (result === 'deadline') recordReflectionRetryOutcome(reflection, false)
           }
+          if (result === 'deadline' && token === epoch && job === own) {
+            lastError = 'worker-deadline'
+            notifyFailure(ctx, 'worker-deadline')
+          }
           attempt.finish(result)
           const id = own.id
           own.stop()
@@ -1602,12 +1618,16 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
             )
             armDeadline(publicationDeadline)
             let integrated = false
+            let failureKind: MemoryFailureKind = 'worker-integration-unavailable'
             const publisher = new MemoryPublisher(f.engine)
             try {
               if (!writerRecordCompleted(record, value.ready) || !value.ready) {
-                attempt.finish(
-                  !writerRecordCompleted(record, value.ready) ? 'native-unsuccessful' : 'not-ready',
-                )
+                const outcomeKind = !writerRecordCompleted(record, value.ready)
+                  ? 'native-unsuccessful'
+                  : 'not-ready'
+                failureKind =
+                  outcomeKind === 'native-unsuccessful' ? 'worker-unsuccessful' : 'worker-not-ready'
+                attempt.finish(outcomeKind)
                 throw Error('Successful ready native writer required')
               }
               await dataBarrier()
@@ -1617,6 +1637,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
                 jobContext,
               )
               if (!('plan' in prepared)) {
+                failureKind = 'worker-conflict'
                 attempt.finish('conflict')
                 throw Error('Native proposal conflict retained')
               }
@@ -1627,14 +1648,20 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
               attempt.finish('integrated')
               integrated = true
               recordReflectionRetryOutcome(reflection, true)
-              if (token === epoch) lastError = undefined
+              if (token === epoch) {
+                lastError = undefined
+                clearFailureNotice(ctx)
+              }
             } catch {
               if (requested) {
                 retireDrain(drainId)
                 if (token === epoch && job === own) recordReflectionRetryOutcome(reflection, false)
               }
               attempt.finish('integration-unavailable')
-              if (token === epoch && job === own) lastError = 'worker-integration-unavailable'
+              if (token === epoch && job === own) {
+                lastError = 'worker-integration-unavailable'
+                notifyFailure(ctx, failureKind)
+              }
               // The cancelled job cannot clean up. Reauthorize the original primary binding.
               // A joined pre-staging claim and a never-published prepare are distinct proofs.
               try {
@@ -1682,6 +1709,9 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
                 episodes.map((episode) => episode.id),
               )
               if (!reflection.drain) capacityDrainHeld = false
+            }
+            if (integrated && episodes.length) {
+              await f.request('manage', { action: 'cleanup-episodes', project: f.project }).catch(() => {})
             }
             if (integrated && isPrimaryTui(ctx)) {
               try {
@@ -3023,6 +3053,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
           reflectionPolicy(f.config),
           reflection.project === f.project ? reflection.steps : 0,
         )
+        clearFailureNotice(ctx)
         return { systemPrompt: `${base}${block}` }
       } catch {
         projectionReceipt = undefined
@@ -3032,6 +3063,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
             systemPrompt:
               'Managed memory worker unavailable. Do not access memory or infer from inherited context. Report the missing binding/permission and stop.',
           }
+        notifyFailure(ctx, 'projection-unavailable')
         return base === event.systemPrompt ? undefined : { systemPrompt: base }
       }
     })
@@ -3235,12 +3267,21 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
               if (batch.length && settledLaunchCurrent()) await launchReflection(ctx, batch, boundFence)
             }
           }
-          if (token === epoch) lastError = 'episode-or-writer-unavailable'
+          if (token === epoch) {
+            lastError = 'episode-or-writer-unavailable'
+            notifyFailure(
+              ctx,
+              memoryFailureCode(error).reason === 'capacity'
+                ? 'episode-capacity'
+                : 'episode-or-writer-unavailable',
+            )
+          }
           return
         }
         assertCurrent(f.context)
         if (token !== epoch || own.serial !== admissionSerial) return
         capacityDrainHeld = false
+        clearFailureNotice(ctx)
         const credit = await f.request('episodeCredit', { project: f.project, session: episode.session })
         if (token !== epoch || own.serial !== admissionSerial) return
         const mode = reflectionPolicy((await f.barrier()).config)
@@ -3296,7 +3337,10 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         const batch = !job && !starting ? nextReflectionDelivery(reflection) : []
         if (batch.length && settledLaunchCurrent()) await launchReflection(ctx, batch, boundFence)
       } catch {
-        if (token === epoch) lastError = 'episode-or-writer-unavailable'
+        if (token === epoch) {
+          lastError = 'episode-or-writer-unavailable'
+          notifyFailure(ctx, 'episode-or-writer-unavailable')
+        }
       }
     }),
   )

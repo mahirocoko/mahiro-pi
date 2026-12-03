@@ -431,9 +431,133 @@ function callMeta(name: string, args: unknown): { operation?: unknown; title?: s
   }
 }
 
+export type MemoryReadSummary =
+  | { kind: 'file'; lineCount: number; truncated: boolean; offset: number }
+  | { kind: 'missing'; suggestions: string[] }
+  | { kind: 'directory'; hasIndex: boolean; files: number; dirs: number; total?: number }
+  | { kind: 'query'; matches: { path: string; offset?: number }[]; complete: boolean }
+  | { kind: 'topic'; topic: string; count: number; total?: number }
+  | { kind: 'list'; count: number }
+
+const plural = (count: number, singular: string, pluralForm: string) =>
+  `${count} ${count === 1 ? singular : pluralForm}`
+
+export function summarizeMemoryRead(details: unknown): MemoryReadSummary | undefined {
+  const out = record(details)
+  if (!out) return undefined
+  if (out.missing === true) {
+    const suggestions = Array.isArray(out.suggestions)
+      ? out.suggestions.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0)
+      : []
+    return { kind: 'missing', suggestions }
+  }
+  if (typeof out.directory === 'string' && Array.isArray(out.entries)) {
+    return {
+      kind: 'directory',
+      hasIndex: Boolean(record(out.index)),
+      files: out.entries.length,
+      dirs: Array.isArray(out.directories) ? out.directories.length : 0,
+      ...(typeof out.total === 'number' && out.total > out.entries.length ? { total: out.total } : {}),
+    }
+  }
+  if (typeof out.path === 'string' && typeof out.text === 'string') {
+    const body = out.text.replace(/\r\n/g, '\n').replace(/\n$/, '')
+    return {
+      kind: 'file',
+      lineCount: body ? body.split('\n').length : 0,
+      truncated: out.truncated === true,
+      offset: typeof out.offset === 'number' && Number.isFinite(out.offset) ? Math.floor(out.offset) : 0,
+    }
+  }
+  if (typeof out.query === 'string' && Array.isArray(out.results)) {
+    const matches = out.results
+      .map((entry) => record(entry))
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry.path === 'string'))
+      .map((entry) => ({
+        path: entry.path as string,
+        ...(typeof entry.offset === 'number' && entry.offset > 0 ? { offset: Math.floor(entry.offset) } : {}),
+      }))
+    return { kind: 'query', matches, complete: out.complete !== false }
+  }
+  if (typeof out.topic === 'string' && Array.isArray(out.entries)) {
+    return {
+      kind: 'topic',
+      topic: out.topic,
+      count: out.entries.length,
+      ...(typeof out.total === 'number' && out.total > out.entries.length ? { total: out.total } : {}),
+    }
+  }
+  if (Array.isArray(out.files)) {
+    return { kind: 'list', count: out.files.length }
+  }
+  return undefined
+}
+
+export function formatMemoryReadSummary(summary: MemoryReadSummary): string {
+  if (summary.kind === 'file') {
+    const base = `Read ${plural(summary.lineCount, 'line', 'lines')}`
+    if (!summary.truncated) return base
+    return summary.offset > 0 ? `${base} (partial, from ${summary.offset})` : `${base} (truncated)`
+  }
+  if (summary.kind === 'missing') {
+    return summary.suggestions.length
+      ? `Missing path · did you mean ${summary.suggestions.slice(0, 3).join(', ')}`
+      : 'Missing path'
+  }
+  if (summary.kind === 'directory') {
+    const parts: string[] = []
+    if (summary.files) parts.push(plural(summary.files, 'file', 'files'))
+    if (summary.dirs) parts.push(plural(summary.dirs, 'dir', 'dirs'))
+    let text = summary.hasIndex
+      ? parts.length
+        ? `Read index + ${parts.join(', ')}`
+        : 'Read index'
+      : parts.length
+        ? `Read ${parts.join(', ')}`
+        : 'Empty memory directory'
+    if (summary.total !== undefined) text += ` (showing ${summary.files} of ${summary.total})`
+    return text
+  }
+  if (summary.kind === 'query') {
+    const base = summary.matches.length ? plural(summary.matches.length, 'match', 'matches') : 'No matches'
+    return summary.complete ? base : `${base} (incomplete scan)`
+  }
+  if (summary.kind === 'topic') {
+    const noun = summary.topic === '' ? 'namespace' : 'file'
+    const base = `${plural(summary.count, noun, `${noun}s`)}`
+    return summary.total !== undefined ? `${base} (showing ${summary.count} of ${summary.total})` : base
+  }
+  return plural(summary.count, 'file', 'files')
+}
+
 function memoryPreviewLines(name: string, args: unknown, details: unknown, expanded: boolean): Line[] {
   const out = record(details)
   const lines: Line[] = []
+  if (name === 'agent_memory_read') {
+    const summary = summarizeMemoryRead(details)
+    if (summary) {
+      lines.push(row(formatMemoryReadSummary(summary), summary.kind === 'missing' ? 'warning' : 'toolOutput'))
+      if (summary.kind === 'query' && summary.matches.length) {
+        const limit = expanded ? Number.POSITIVE_INFINITY : 3
+        for (const match of summary.matches.slice(0, limit)) {
+          lines.push(
+            wrapRow(
+              [
+                { text: '• ', tone: 'muted' },
+                { text: match.path, tone: 'accent' },
+                ...(match.offset ? [{ text: ` (offset ${match.offset})`, tone: 'dim' as const }] : []),
+              ],
+              2,
+            ),
+          )
+        }
+        if (summary.matches.length > limit) {
+          lines.push(row(`  … (${summary.matches.length - limit} more matches)`, 'dim'))
+        }
+      }
+      return lines
+    }
+  }
   if (name === 'recall_search' && Array.isArray(details)) {
     const limit = expanded ? Number.POSITIVE_INFINITY : 3
     const hits = details

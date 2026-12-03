@@ -20,7 +20,9 @@ Current references:
   / v0.34.31;
 - latest pulled visual reference: `8f72222dec142dfc2316692d68ada3ab2e439d46`
   / v0.34.36;
-- the memory-viewer template is unchanged between those two references.
+- latest pulled upstream reference: `39b5d98c48203ed4a3cc192e67d84a6e83cbbe9a`
+  (latest stable tag `v0.34.81` / `0be065e5c6d9868c43b63ab4258b7ae7b3c2a17e`);
+- the memory-viewer template is unchanged between the visual reference and latest stable release.
 
 Executable source and observed product behavior outrank documentation, tests,
 reports and old roadmap language. Current human direction outranks every historical
@@ -85,6 +87,13 @@ quality and must not create more work by themselves.
   façade. The installed page now follows the pulled Letta memory-viewer visual grammar
   and omits `.memory.json`-only ledger commits from the rendered commit list when
   Markdown commits are present.
+- Recent adapted Letta refinements and ABI2 performance fixes include Read-like
+  `agent_memory_read` TUI result summaries (`#5935`), deduplicated background failure
+  notices and `publicationBlocker`/`savedProposal` attention surfacing (`#5965`),
+  automatic post-integration and `cleanup` reclamation of reviewed/forgotten
+  `.episodes/*.json` records (`#5983`), batched Git subprocess reads in
+  `query`/`topic`/`palaceStructure`/`migrationExport`/`knowledgeHistory`, and
+  ABI2 `topic` frontmatter/link metadata parity.
 - Palace visual work is complete for the current scope. Do not resume screenshot,
   zoom, score or taste-review loops unless Mahiro reports a real defect.
 - Existing migration/recovery experiments remain available as source history. They

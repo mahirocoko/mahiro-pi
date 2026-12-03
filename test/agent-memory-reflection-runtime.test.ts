@@ -1643,7 +1643,7 @@ test('ABI2 backlog drain delivers later sessions after reviewing the first batch
     await f.finish('completed')
     assert.deepEqual(f.store.snapshot().reviewed.slice().sort(), first.slice().sort())
     assert.equal(f.spawns.length, 1)
-    for (const id of first) rmSync(join(f.root, '.episodes', `${id}.json`))
+    for (const id of first) assert.equal(existsSync(join(f.root, '.episodes', `${id}.json`)), false)
     for (let index = 256; index < 288; index++) {
       const episode: Episode = {
         id: digest(`cross-session-backlog-${index}`),
@@ -2061,7 +2061,13 @@ test('a high step threshold recovers tracked episodes after the directory fills'
     assert.equal(files().length, 256)
     await f.finish('completed')
     assert.deepEqual(f.store.snapshot().reviewed.slice().sort(), recovered.slice().sort())
-    assert.equal(files().length, 256)
+    assert.equal(files().length, 256 - recovered.length)
+    for (const id of ids.slice(0, 32)) {
+      assert.equal(files().includes(`${id}.json`), true)
+    }
+    for (const id of recovered) {
+      assert.equal(files().includes(`${id}.json`), false)
+    }
   } finally {
     await f.close()
   }
