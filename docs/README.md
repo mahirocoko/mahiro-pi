@@ -18,6 +18,7 @@
   supported cached quota boundaries and completion voice.
 - [RTK](rtk.md) — off/on native execution, usage dashboard, explicit previews and permission boundaries.
 - [Trim-2 log previews](trim.md) — optional local Bash log previews and exact original recovery in Pi and T3 Code.
+- [Fast exploration and snapshot](fast.md) — opt-in immutable `SessionStart` workspace snapshot, bounded `mh_fast_outline`/`mh_fast_slices`, PSS/secret guards and offline JSONL benchmark.
 - [Memory and historical recall](agent-memory.md) — live ABI1/ABI2 maintained knowledge, discovery,
   editable starter, ordinary engine, readiness/policy limits, scoped writing,
   conflict recovery, bounded ABI2 metadata diagnostics/HTML handoff and separate quotation controls. The

@@ -114,3 +114,19 @@ at commit `8f72222dec142dfc2316692d68ada3ab2e439d46` / `v0.34.36` (Apache-2.0,
 Copyright 2025, Letta authors; see [`letta-code-Apache-2.0.txt`](lib/agent-memory/local/palace-assets/letta-code-Apache-2.0.txt)).
 The adaptation replaces the upstream product name on the opening line with generic
 `Companion` and uses `name: persona` YAML frontmatter for Tiered v2 compatibility.
+
+## agy-fast
+
+`lib/fast/` (`budget.ts`, `outline.ts`, `slices.ts`, `snapshot.ts`, `spill.ts`, and
+`benchmark.ts`) adapts algorithms and heuristics from upstream
+[`INK-Q/agy-fast`](https://github.com/INK-Q/agy-fast) at `v0.3.4` (commit `55160df`, MIT
+License, Copyright (c) 2026 agy-fast contributors), including UTF-8 byte-budget framing,
+structural symbol/section outlining, targeted slice reading, bounded spill storage,
+compact workspace orientation, and session bloat/streak benchmarking. All code was
+adapted natively for `mahiro-pi` with zero added runtime dependencies, Pi extension SDK
+integration, `lib/guards/secret-paths.mjs` enforcement, and `@gotgenes/pi-permission-system`
+(`PSS`) policy gating.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of the
+upstream Software and associated documentation files, subject to the standard MIT
+conditions and "AS IS" warranty disclaimer.
