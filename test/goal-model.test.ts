@@ -14,7 +14,7 @@ import {
 } from '../lib/goal/model.ts'
 import { formatGoalRpcStatus, formatGoalSummary } from '../lib/goal/runtime.ts'
 
-import { cleanupStateFixtures, createStateFixture } from '../test-state.mjs'
+import { cleanupStateFixtures, createStateFixture } from '../scripts/lib/test-state.mjs'
 
 const base = resolve('.agent-state/runtime/goal-port')
 mkdirSync(base, { recursive: true, mode: 0o700 })

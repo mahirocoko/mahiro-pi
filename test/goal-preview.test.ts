@@ -4,7 +4,7 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
-import { cleanupStateFixtures, createStateFixture } from '../test-state.mjs'
+import { cleanupStateFixtures, createStateFixture } from '../scripts/lib/test-state.mjs'
 import activate from '../extensions/mahiro-goal.ts'
 
 const base = path.resolve('.agent-state/runtime/goal-port/repair')
@@ -48,7 +48,11 @@ test('source-only Goal preview validates explicit native scope and writes no pro
   fs.cpSync(path.resolve('lib'), path.join(primary, 'lib'), {
     recursive: true,
   })
-  fs.copyFileSync(path.resolve('goal-preview.mjs'), path.join(primary, 'goal-preview.mjs'))
+  fs.mkdirSync(path.join(primary, 'scripts/cli'), { recursive: true })
+  fs.copyFileSync(
+    path.resolve('scripts/cli/goal-preview.mjs'),
+    path.join(primary, 'scripts/cli/goal-preview.mjs'),
+  )
   const s = await import(pathToFileURL(path.join(primary, 'lib/goal/store.ts')).href)
   const preview = s.previewGoalConfiguration([project], profile)
   assert.equal(preview.applied, false)
@@ -57,7 +61,7 @@ test('source-only Goal preview validates explicit native scope and writes no pro
   assert.equal(fs.existsSync(profile), false)
   assert.match(preview.scopes[0].capability, /^goal_state_[a-f0-9]{64}$/)
   const run = (args: string[]) =>
-    spawnSync(process.execPath, [path.join(primary, 'goal-preview.mjs'), ...args], {
+    spawnSync(process.execPath, [path.join(primary, 'scripts/cli/goal-preview.mjs'), ...args], {
       encoding: 'utf8',
       env: { ...process.env, PI_CODING_AGENT_DIR: profile },
       timeout: 10000,

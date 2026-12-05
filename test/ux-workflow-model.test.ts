@@ -4,7 +4,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { applyUX, emptyState, runAt, validateState } from '../lib/ux-workflow/model.ts'
-import { cleanupStateFixtures, createStateFixture } from '../test-state.mjs'
+import { cleanupStateFixtures, createStateFixture } from '../scripts/lib/test-state.mjs'
 
 const base = path.resolve('.agent-state/runtime/ux-workflow-port/differential')
 fs.mkdirSync(base, { recursive: true, mode: 0o700 })

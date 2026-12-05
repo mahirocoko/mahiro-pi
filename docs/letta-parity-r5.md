@@ -203,11 +203,11 @@ authority.
 
 | Owner | Current root resolution / protection contract |
 | --- | --- |
-| `install.mjs`, `setup.mjs`, `lib/setup.ts` | Shared `resolveAgentDir`: explicit path wins, then `PI_CODING_AGENT_DIR`, then home `.pi/agent`; expands `~`/`~/`; rejects relative/non-normalized roots. Empty override uses default. Explicit installer composition passes reviewed agentDir into children. |
+| `scripts/cli/install.mjs`, `scripts/cli/setup.mjs`, `lib/setup.ts` | Shared `resolveAgentDir`: explicit path wins, then `PI_CODING_AGENT_DIR`, then home `.pi/agent`; expands `~`/`~/`; rejects relative/non-normalized roots. Empty override uses default. Explicit installer composition passes reviewed agentDir into children. |
 | `lib/kernel/index.ts` | Now uses **the same `resolveAgentDir()`** for Goal/feature profile selection, retaining its additional absolute/normal/realpath check. Separate environment parsing removed; no permissions or default-root fallback added. |
 | Memory runtime/profile | `runtime.ts` uses explicit config/root override or profile memory; profile selection (`profile.ts`) binds exactly `<profile>/memory`, rejects invalid/mismatched selection and does not fall back. ABI1 explicit custom root remains an independently permission-bound input, not an alternate profile bypass. |
 | Agent descriptors/routes | `writer-route.ts` receives the resolved profile; kernel/runtime resolve through `resolveAgentDir`. Role bytes/route locks and paired selection remain unchanged. |
-| Viewer | `palace-preview.mjs` accepts no state-root argument; local service requires an explicit canonical synthetic directory. Migration/shadow and preview do not select a live profile. |
+| Viewer | `scripts/cli/palace-preview.mjs` accepts no state-root argument; local service requires an explicit canonical synthetic directory. Migration/shadow and preview do not select a live profile. |
 | Guards | `guards/host.mjs` has no profile parser or maintained-memory authority. Recognized secret operands resolve from tool cwd; public PSS owns permissions and kernel owns memory binding. Relocation does not disable secret-operand filtering. |
 | Tests | `setup.test.ts` covers explicit, override, home, tilde, empty, relative and legacy-normalization refusals and asserts kernel wiring plus retained realpath validation. Fixtures use explicitly owned roots and remove only their newly created state. |
 

@@ -1,22 +1,18 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
-  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import type { PermissionsService } from '@gotgenes/pi-permission-system'
 import { formatBenchmarkReport, runSessionBenchmark } from '../lib/fast/benchmark.ts'
 import {
   computeWaterFillBudgets,
@@ -48,78 +44,13 @@ import {
   writeSpillFile,
 } from '../lib/fast/spill.ts'
 
-const SESSION_SERVICES_KEY = Symbol.for('@gotgenes/pi-permission-system:session-services')
-
-type RuleState = 'allow' | 'deny' | 'ask'
-
-function withTempDir(prefix: string, fn: (dir: string) => void | Promise<void>): Promise<void> | void {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)))
-  let asyncResult: Promise<void> | undefined
-  try {
-    const out = fn(dir)
-    if (out && typeof (out as Promise<void>).then === 'function') {
-      asyncResult = (out as Promise<void>).finally(() => {
-        rmSync(dir, { recursive: true, force: true })
-      })
-      return asyncResult
-    }
-  } finally {
-    if (!asyncResult) {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  }
-}
-
-function createMockPermissionsService(
-  resolver: (surface: string, value?: string) => { state: RuleState; reason?: string },
-): PermissionsService {
-  return {
-    checkPermission(surface: string, value?: string) {
-      const resolved = resolver(surface, value)
-      return {
-        toolName: surface,
-        matchedSurface: surface,
-        state: resolved.state,
-        reason: resolved.reason,
-        source: 'tool',
-        origin: 'global',
-      }
-    },
-    isToolFullyDenied(toolName: string) {
-      return resolver(toolName).state === 'deny'
-    },
-    registerToolInputFormatter() {
-      return () => {}
-    },
-    registerToolInputExtractor() {
-      return () => {}
-    },
-  } as unknown as PermissionsService
-}
-
-function registerSessionService(sessionId: string, service: PermissionsService): () => void {
-  const store = globalThis as Record<symbol, unknown>
-  let map = store[SESSION_SERVICES_KEY] as Map<string, PermissionsService> | undefined
-  if (!map) {
-    map = new Map<string, PermissionsService>()
-    store[SESSION_SERVICES_KEY] = map
-  }
-  map.set(sessionId, service)
-  return () => {
-    if (map?.get(sessionId) === service) {
-      map.delete(sessionId)
-    }
-  }
-}
-
-function runGit(cwd: string, args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    timeout: 15_000,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-}
+import {
+  createMockPermissionsService,
+  type RuleState,
+  registerSessionService,
+  runGit,
+  withTempDir,
+} from './fixtures/fast-test-harness.ts'
 
 describe('lib/fast/budget', () => {
   it('handles UTF-8 byte measurements and boundary-safe slicing', () => {

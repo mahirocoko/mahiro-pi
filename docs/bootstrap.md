@@ -9,7 +9,7 @@ pnpm install:profile --preview
 pnpm install:profile
 ```
 
-`install.mjs` composes one canonical source checkout, pinned public owners,
+`scripts/cli/install.mjs` composes one canonical source checkout, pinned public owners,
 three package roles, ordinary ABI2 memory selection, narrow feature-data authority
 and an absent-state RTK `off` default. The manifest is guards-first13:
 bootstrap, one Root guard,
@@ -390,7 +390,7 @@ operands; arbitrary interpreter file access is not detected.
 
 ## Advanced reviewed bootstrap
 
-`bootstrap.mjs` / `lib/bootstrap.ts` compose selected owners from an explicit
+`scripts/cli/bootstrap.mjs` / `lib/bootstrap.ts` compose selected owners from an explicit
 private JSON manifest. Unlike the standard installer, there is no implicit target.
 The manifest must be a regular exactly 0600 UTF-8 file outside tracked source.
 Paths are absolute, canonical and non-symlinked. Unknown fields and false/empty

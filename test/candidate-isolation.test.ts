@@ -11,7 +11,7 @@ import {
   stateRoot,
   STATE_MAX_BYTES,
   STATE_ROOT_ENV,
-} from '../test-state.mjs'
+} from '../scripts/lib/test-state.mjs'
 import { stageBootstrapCandidate } from './bootstrap-candidate-fixture.ts'
 import { stagePermissionFixture, productRoot } from '../lib/guards/test/permission-patch-fixture.mjs'
 
@@ -140,7 +140,7 @@ test('state accounting is bounded, does not follow links, and cleans only exact 
         '--input-type=module',
         '-e',
         `
-      import { stateRoot } from ${JSON.stringify(path.join(productRoot, 'test-state.mjs'))}
+      import { stateRoot } from ${JSON.stringify(path.join(productRoot, 'scripts/lib/test-state.mjs'))}
       console.log(stateRoot(${JSON.stringify(fixture.root)}))
     `,
       ],
@@ -154,7 +154,7 @@ test('state accounting is bounded, does not follow links, and cleans only exact 
         '--input-type=module',
         '-e',
         `
-      import { createStateFixture } from ${JSON.stringify(path.join(productRoot, 'test-state.mjs'))}
+      import { createStateFixture } from ${JSON.stringify(path.join(productRoot, 'scripts/lib/test-state.mjs'))}
       const fixture = createStateFixture(
         ${JSON.stringify(productRoot)},
         ${JSON.stringify(path.join(bound, 'runtime/state-budget-exit'))},

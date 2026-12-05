@@ -73,7 +73,7 @@ function extractRelativeSpecifiers(source) {
  */
 function isScannedTestHelper(relPath) {
   if (!/\.(?:ts|mjs|js)$/.test(relPath)) return false
-  if (relPath === 'test-state.mjs' || relPath === 'lib/trim/rpc-test.mjs') return true
+  if (relPath === 'scripts/lib/test-state.mjs' || relPath === 'lib/trim/rpc-test.mjs') return true
   return relPath.startsWith('test/') || relPath.startsWith('lib/guards/test/')
 }
 
@@ -214,7 +214,7 @@ function runLane(label, files, concurrency, root) {
 }
 
 async function main() {
-  const root = path.dirname(fileURLToPath(import.meta.url))
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
   const concurrency = resolveConcurrency(process.env, os.availableParallelism())
   const { allFiles, stateLane, isolatedLane } = classifySourceTests(root)
 

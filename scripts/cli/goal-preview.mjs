@@ -1,4 +1,4 @@
-import { previewGoalConfiguration } from './lib/goal/store.ts'
+import { previewGoalConfiguration } from '../../lib/goal/store.ts'
 
 // Source-only preview: deliberately no apply flag or profile mutation path.
 try {

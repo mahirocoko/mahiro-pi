@@ -1,4 +1,4 @@
-import { openSyntheticPalacePreview } from './lib/agent-memory/local/preview.ts'
+import { openSyntheticPalacePreview } from '../../lib/agent-memory/local/preview.ts'
 
 // Explicit synthetic preview. It does not accept a state path or touch a live profile.
 const args = process.argv.slice(2)

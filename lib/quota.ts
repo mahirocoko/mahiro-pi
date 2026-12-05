@@ -5,9 +5,6 @@ import type { ExternalQuotaSource } from './codex-cli-quota.ts'
 
 export const SUCCESS_TTL = 120_000
 export const STALE_BOUND = 300_000
-export const QUOTA_KEYS = [1, 2].flatMap((i) =>
-  ['ok', 'warn', 'critical'].map((s) => `mahiro_sidebar_q${i}_${s}`),
-)
 export interface Window {
   label: string
   remaining: number

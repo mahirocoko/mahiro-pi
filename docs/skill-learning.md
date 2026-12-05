@@ -18,15 +18,15 @@ override individual repositories:
 
 ```sh
 # Profile-wide defaults (Option A: profile enable + mode, per-project skill catalogs)
-node skill-learning.mjs profile /canonical/profile enable [--mode off|ask|verify-auto]
-node skill-learning.mjs profile /canonical/profile status
-node skill-learning.mjs profile /canonical/profile mode verify-auto
-node skill-learning.mjs profile /canonical/profile disable
+node scripts/cli/skill-learning.mjs profile /canonical/profile enable [--mode off|ask|verify-auto]
+node scripts/cli/skill-learning.mjs profile /canonical/profile status
+node scripts/cli/skill-learning.mjs profile /canonical/profile mode verify-auto
+node scripts/cli/skill-learning.mjs profile /canonical/profile disable
 
 # Per-project enrollment, override, or opt-out
-node skill-learning.mjs enable /canonical/profile /canonical/project [--mode off|ask|verify-auto]
-node skill-learning.mjs status /canonical/profile /canonical/project
-node skill-learning.mjs mode /canonical/profile /canonical/project verify-auto
+node scripts/cli/skill-learning.mjs enable /canonical/profile /canonical/project [--mode off|ask|verify-auto]
+node scripts/cli/skill-learning.mjs status /canonical/profile /canonical/project
+node scripts/cli/skill-learning.mjs mode /canonical/profile /canonical/project verify-auto
 ```
 
 Pass the exact main checkout root of each trusted Git repository when explicitly
@@ -107,7 +107,7 @@ exact-role native `verifier` review** before `publish` can activate it:
    verifier-gated `review_deprecate` while keeping immutable revision files on
    disk; active skills can be rolled back to their preceding revision via
    verifier-gated `review_rollback`, while restoring a deprecated skill or
-   performing offline rollback uses the operator CLI (`skill-learning.mjs rollback`).
+   performing offline rollback uses the operator CLI (`scripts/cli/skill-learning.mjs rollback`).
 
 ## Signal detection and usage telemetry
 
@@ -154,9 +154,9 @@ rollback, or permission change. Existing HTML files are not recalled or erased.
 ## Operator recovery
 
 ```sh
-node skill-learning.mjs deprecate /canonical/profile /canonical/project slug exact-current-revision "Reason"
-node skill-learning.mjs rollback /canonical/profile /canonical/project slug exact-current-revision
-node skill-learning.mjs disable /canonical/profile /canonical/project
+node scripts/cli/skill-learning.mjs deprecate /canonical/profile /canonical/project slug exact-current-revision "Reason"
+node scripts/cli/skill-learning.mjs rollback /canonical/profile /canonical/project slug exact-current-revision
+node scripts/cli/skill-learning.mjs disable /canonical/profile /canonical/project
 ```
 
 `deprecate` moves the active skill to deprecated metadata without deleting

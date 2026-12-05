@@ -208,7 +208,13 @@ try {
   }
   // Actual supported installer, no direct memory store initialization or forged readiness.
   const install = (args) =>
-    command([process.execPath, path.join(product, 'install.mjs'), '--agent-dir', profile, ...args])
+    command([
+      process.execPath,
+      path.join(product, 'scripts/cli/install.mjs'),
+      '--agent-dir',
+      profile,
+      ...args,
+    ])
   save('install-preview.log', install(['--preview']).stdout)
   assert.equal(fs.existsSync(path.join(profile, 'memory')), false)
   save('install-apply.log', install([]).stdout)

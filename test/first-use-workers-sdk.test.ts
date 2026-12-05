@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import { cleanupStateFixtures, createStateFixture } from '../test-state.mjs'
+import { cleanupStateFixtures, createStateFixture } from '../scripts/lib/test-state.mjs'
 
 // One serial disposable host. POSIX process-group supervision bounds native cleanup and reaps
 // descendants on failure; this is not a sandbox or proof of all possible network transports.

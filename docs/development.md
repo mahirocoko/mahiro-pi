@@ -126,7 +126,7 @@ double quotes and no trailing commas; JSX quote defaults are unchanged. Run
 `biome.json` positively owns source/tooling roots and hard-excludes private state,
 `node_modules` and immutable upstream `test/oracles/`. The original Letta guard
 factories live only in `test/oracles/letta/`; `lib/guards/provenance.json` points
-to those SHA-pinned test originals. `check-package.mjs` checks their hashes against
+to those SHA-pinned test originals. `scripts/checks/check-package.mjs` checks their hashes against
 the frozen oracle manifest and verifies that neither legacy factory has a runtime
 copy. Patch files remain byte-exact upstream evidence outside the authored
 formatter contract.

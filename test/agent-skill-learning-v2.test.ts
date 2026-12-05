@@ -966,7 +966,7 @@ test('full SDK v2 flow: worktree primary, main creation + live prompt sync, load
   }
 })
 
-test('skill-learning.mjs CLI manages enable, mode, status, deprecate, rollback, and disable', () => {
+test('scripts/cli/skill-learning.mjs CLI manages enable, mode, status, deprecate, rollback, and disable', () => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'mahiro-skill-cli-'))
   try {
     const profile = join(root, 'agent')
@@ -974,7 +974,11 @@ test('skill-learning.mjs CLI manages enable, mode, status, deprecate, rollback, 
     make(profile)
     make(project, '.git')
     const cli = (args: string[]) =>
-      JSON.parse(execFileSync('node', [join(product, 'skill-learning.mjs'), ...args], { encoding: 'utf8' }))
+      JSON.parse(
+        execFileSync('node', [join(product, 'scripts/cli/skill-learning.mjs'), ...args], {
+          encoding: 'utf8',
+        }),
+      )
 
     const enabled = cli(['enable', profile, project, '--mode', 'verify-auto'])
     assert.equal(enabled.enabled, true)

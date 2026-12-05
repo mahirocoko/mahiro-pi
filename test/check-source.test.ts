@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { classifySourceTests, resolveConcurrency } from '../check-source.mjs'
+import { classifySourceTests, resolveConcurrency } from '../scripts/checks/check-source.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 

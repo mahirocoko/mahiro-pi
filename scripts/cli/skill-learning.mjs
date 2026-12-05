@@ -11,7 +11,7 @@ import {
   readProfileDefaults,
   readScopeEntry,
   readSkillTelemetry,
-} from './lib/agent-skill-learning/store.ts'
+} from '../../lib/agent-skill-learning/store.ts'
 
 const args = process.argv.slice(2)
 const [action, profile, second, ...rest] = args
@@ -19,16 +19,16 @@ const [action, profile, second, ...rest] = args
 function printUsage() {
   console.error(
     [
-      'Usage: node skill-learning.mjs profile /canonical/profile status',
-      '       node skill-learning.mjs profile /canonical/profile enable [--mode off|ask|verify-auto]',
-      '       node skill-learning.mjs profile /canonical/profile disable',
-      '       node skill-learning.mjs profile /canonical/profile mode <off|ask|verify-auto>',
-      '       node skill-learning.mjs enable /canonical/profile /canonical/project [--mode off|ask|verify-auto]',
-      '       node skill-learning.mjs disable /canonical/profile /canonical/project',
-      '       node skill-learning.mjs status /canonical/profile /canonical/project',
-      '       node skill-learning.mjs mode /canonical/profile /canonical/project <off|ask|verify-auto>',
-      '       node skill-learning.mjs deprecate /canonical/profile /canonical/project <slug> <exact-current-revision> <reason>',
-      '       node skill-learning.mjs rollback /canonical/profile /canonical/project <slug> <exact-current-revision>',
+      'Usage: node scripts/cli/skill-learning.mjs profile /canonical/profile status',
+      '       node scripts/cli/skill-learning.mjs profile /canonical/profile enable [--mode off|ask|verify-auto]',
+      '       node scripts/cli/skill-learning.mjs profile /canonical/profile disable',
+      '       node scripts/cli/skill-learning.mjs profile /canonical/profile mode <off|ask|verify-auto>',
+      '       node scripts/cli/skill-learning.mjs enable /canonical/profile /canonical/project [--mode off|ask|verify-auto]',
+      '       node scripts/cli/skill-learning.mjs disable /canonical/profile /canonical/project',
+      '       node scripts/cli/skill-learning.mjs status /canonical/profile /canonical/project',
+      '       node scripts/cli/skill-learning.mjs mode /canonical/profile /canonical/project <off|ask|verify-auto>',
+      '       node scripts/cli/skill-learning.mjs deprecate /canonical/profile /canonical/project <slug> <exact-current-revision> <reason>',
+      '       node scripts/cli/skill-learning.mjs rollback /canonical/profile /canonical/project <slug> <exact-current-revision>',
     ].join('\n'),
   )
   process.exit(2)

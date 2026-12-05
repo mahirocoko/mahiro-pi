@@ -29,6 +29,7 @@ import {
 } from './security.ts'
 import type { IFastToolRunOptions } from './slices.ts'
 import { finalizeWithOptionalSpill } from './spill.ts'
+import { fastMaxBytesSchema } from './utils.ts'
 
 export const MAX_FAST_EDITS = 24
 const MAX_HUNK_PREVIEW_LINES = 16
@@ -75,13 +76,7 @@ export const fastApplyEditsParameters = Type.Object(
         description: 'Validate and preview edits without modifying any files on disk.',
       }),
     ),
-    maxBytes: Type.Optional(
-      Type.Integer({
-        minimum: 512,
-        maximum: 65_536,
-        description: 'Maximum UTF-8 byte budget for the inline response (default 8800).',
-      }),
-    ),
+    maxBytes: fastMaxBytesSchema,
   },
   { additionalProperties: false },
 )

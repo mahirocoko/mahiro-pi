@@ -4,8 +4,8 @@ import { spawn } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { readBootstrapFile } from './lib/bootstrap.ts'
-import { formatOfflineProgress, parseOfflineProgress } from './lib/agent-memory/offline-bootstrap.ts'
+import { readBootstrapFile } from '../../lib/bootstrap.ts'
+import { formatOfflineProgress, parseOfflineProgress } from '../../lib/agent-memory/offline-bootstrap.ts'
 
 let resetting = false
 let resetApply = false
@@ -100,7 +100,7 @@ try {
   stage = 'owner-preflight'
   const agentDir = canonical(options['--agent-dir'])
   const project = canonical(options['--project'])
-  const product = canonical(dirname(fileURLToPath(import.meta.url)))
+  const product = canonical(resolve(dirname(fileURLToPath(import.meta.url)), '../..'))
   const selectionFile = readBootstrapFile(join(agentDir, '.mahiro-memory-engine.json'))
   if (!selectionFile || selectionFile.mode !== 0o600) throw Error('Existing private ABI2 selection required')
   const selection = JSON.parse(selectionFile.text)

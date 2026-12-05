@@ -2,11 +2,11 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { isAbsolute } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { pack, renderFooter, COLORS } from './lib/footer.ts'
-import { quotaFooterSegments } from './lib/quota.ts'
+import { pack, renderFooter, COLORS } from '../../lib/footer.ts'
+import { quotaFooterSegments } from '../../lib/quota.ts'
 import type { Theme } from '@earendil-works/pi-coding-agent'
-import { TaskPanel, TaskWidget } from './lib/session-work/task-panel.ts'
-import { emptyTasks, type Task } from './lib/session-work/task-model.ts'
+import { TaskPanel, TaskWidget } from '../../lib/session-work/task-panel.ts'
+import { emptyTasks, type Task } from '../../lib/session-work/task-model.ts'
 
 const args = process.argv.slice(2).filter((arg) => arg !== '--')
 assert.ok(

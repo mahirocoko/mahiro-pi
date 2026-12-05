@@ -1,4 +1,9 @@
-import { applyBootstrap, bootstrapSummary, inspectBootstrap, readBootstrapRequest } from './lib/bootstrap.ts'
+import {
+  applyBootstrap,
+  bootstrapSummary,
+  inspectBootstrap,
+  readBootstrapRequest,
+} from '../../lib/bootstrap.ts'
 
 const help =
   'Usage: pnpm run bootstrap --manifest /absolute/private/bootstrap.json --plan\n       pnpm run bootstrap --manifest /absolute/private/bootstrap.json --apply --expect-plan <sha256>\nExplicit canonical Pi-owner bootstrap; no Mods checkout prerequisite. No network/dependency-install/auth/default-provider changes. Preview writes nothing.'

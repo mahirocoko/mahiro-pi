@@ -4,7 +4,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
-const root = dirname(fileURLToPath(import.meta.url))
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const configPath = resolve(root, 'tsconfig.json')
 const config = ts.readConfigFile(configPath, ts.sys.readFile)
 const parsed = ts.parseJsonConfigFileContent(config.config ?? {}, ts.sys, root, undefined, configPath)
@@ -31,7 +31,7 @@ if (configurationErrors.length) {
       else if (name.endsWith('.ts')) authored.push(resolve(root, name))
     }
   }
-  for (const directory of ['lib', 'extensions', 'test']) collect(directory)
+  for (const directory of ['lib', 'extensions', 'test', 'scripts']) collect(directory)
   for (const entry of readdirSync(root, { withFileTypes: true }))
     if (entry.isFile() && entry.name.endsWith('.ts')) authored.push(resolve(root, entry.name))
 

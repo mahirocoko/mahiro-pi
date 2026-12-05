@@ -10,10 +10,14 @@ import {
 const secret = 'SYNTHETIC_PRIVATE_PAYLOAD_NOT_FOR_DIAGNOSTICS'
 test('offline entry diagnostics contain fixed codes/stages only; only apply warns about deletion', () => {
   for (const action of ['--inspect', '--apply']) {
-    const result = spawnSync(process.execPath, ['memory-maintenance.mjs', '--reset', action, secret], {
-      encoding: 'utf8',
-      timeout: 30000,
-    })
+    const result = spawnSync(
+      process.execPath,
+      ['scripts/cli/memory-maintenance.mjs', '--reset', action, secret],
+      {
+        encoding: 'utf8',
+        timeout: 30000,
+      },
+    )
     assert.equal(result.status, 1)
     const [diagnostic] = result.stderr.trim().split('\n')
     assert.deepEqual(JSON.parse(diagnostic), {

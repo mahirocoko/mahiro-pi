@@ -23,9 +23,10 @@ import { MemoryEngineController } from '../lib/agent-memory/engine/controller.ts
 import { stageBootstrapCandidate } from './bootstrap-candidate-fixture.ts'
 
 const candidate = await stageBootstrapCandidate()
+mkdirSync(join(candidate.primary, 'scripts/cli'), { recursive: true })
 copyFileSync(
-  new URL('../memory-maintenance.mjs', import.meta.url),
-  join(candidate.primary, 'memory-maintenance.mjs'),
+  new URL('../scripts/cli/memory-maintenance.mjs', import.meta.url),
+  join(candidate.primary, 'scripts/cli/memory-maintenance.mjs'),
 )
 
 test('reset CLI inspect stays fresh with automatic reflection and a locked prepared root; refuses holders without deletion or backups', {
@@ -133,7 +134,7 @@ test('reset CLI inspect stays fresh with automatic reflection and a locked prepa
       spawnSync(
         process.execPath,
         [
-          join(candidate.primary, 'memory-maintenance.mjs'),
+          join(candidate.primary, 'scripts/cli/memory-maintenance.mjs'),
           '--agent-dir',
           agentDir,
           '--project',

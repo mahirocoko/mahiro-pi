@@ -4,15 +4,12 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   realpathSync,
-  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { formatBenchmarkReport, runSessionBenchmark } from '../lib/fast/benchmark.ts'
@@ -29,63 +26,7 @@ import {
   tokenizeSafeCheckCommand,
 } from '../lib/fast/security.ts'
 
-const SESSION_SERVICES_KEY = Symbol.for('@gotgenes/pi-permission-system:session-services')
-
-interface IMockPermissionDecision {
-  state: 'allow' | 'ask' | 'deny'
-  matchedPattern?: string
-  reason?: string
-  source?: string
-  origin?: string
-}
-
-type PermissionResolver = (surface: string, value?: string) => IMockPermissionDecision
-
-function createMockPermissionsService(resolver: PermissionResolver) {
-  return {
-    checkPermission(surface: string, value?: string) {
-      const resolved = resolver(surface, value)
-      return {
-        toolName: surface,
-        matchedSurface: surface,
-        matchedPattern: resolved.matchedPattern,
-        state: resolved.state,
-        reason: resolved.reason,
-        source: resolved.source ?? 'tool',
-        origin: resolved.origin ?? 'global',
-      }
-    },
-  }
-}
-
-async function withPssSession<T>(
-  sessionId: string,
-  resolver: PermissionResolver,
-  fn: (service: Parameters<typeof assertFastWritePathAllowed>[2]) => Promise<T> | T,
-): Promise<T> {
-  const service = createMockPermissionsService(resolver)
-  const root = globalThis as Record<symbol, unknown>
-  let services = root[SESSION_SERVICES_KEY] as Map<string, unknown> | undefined
-  if (!services) {
-    services = new Map<string, unknown>()
-    root[SESSION_SERVICES_KEY] = services
-  }
-  services.set(sessionId, service)
-  try {
-    return await fn(service as unknown as Parameters<typeof assertFastWritePathAllowed>[2])
-  } finally {
-    services.delete(sessionId)
-  }
-}
-
-async function withTempDir<T>(fn: (dir: string) => Promise<T> | T): Promise<T> {
-  const dir = mkdtempSync(join(tmpdir(), 'mahiro-fast-phase2-'))
-  try {
-    return await fn(dir)
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-}
+import { type IMockPermissionDecision, withPssSession, withTempDir } from './fixtures/fast-test-harness.ts'
 
 function defaultAllowResolver(surface: string): IMockPermissionDecision {
   if (surface === 'external_directory') {
@@ -1335,17 +1276,6 @@ describe('Phase 2 command tokenization & execution (runFastChecks)', () => {
               value === 'tool --flag:x_packages/app/missing.txt' ||
               value === 'tool --flag+x.packages/app/missing.txt+ok' ||
               value === 'tool --flag:x.packages/app/missing.txt=1' ||
-              value === 'tool -f:x.packages/app/missing.txt' ||
-              value === 'tool -f@x.packages/app/missing.txt' ||
-              value === 'tool -f,x.packages/app/missing.txt' ||
-              value === 'tool -ab@x.packages/app/missing.txt' ||
-              value === 'tool -ab:x.packages/app/missing.txt' ||
-              value === 'tool -ab,x.packages/app/missing.txt' ||
-              value === 'tool -f:x-packages/app/missing.txt' ||
-              value === 'tool +f:x.packages/app/missing.txt' ||
-              value === 'tool -f:x.packages/app/missing.txt+ok' ||
-              value === 'tool -f:x.packages/app/missing.txt:ok' ||
-              value === 'tool -f:x.packages/app/a.txt+packages/app/b.txt' ||
               value === `tool file://${workspace}/src/a.ts:packages/app/missing.txt` ||
               value === `tool -f:file://${workspace}/src/a.ts:packages/app/missing.txt` ||
               value === `tool -ffile://${workspace}/src/a.ts:packages/app/missing.txt` ||
@@ -1943,6 +1873,109 @@ describe('Phase 2 command tokenization & execution (runFastChecks)', () => {
           }
         },
       )
+
+      const ipv6AllowCommands = new Set([
+        "curl 'https://[2001:db8:85a3:8d3:1319:8a2e:370:7348]:8443/api/v1'",
+        "curl 'https://[::1]:8080/api?target=src/app.ts'",
+        "curl 'https://[::1]:8080/api?target=packages/app/src/app.ts'",
+        "curl 'https://[::1]:8080/api?packages/app/target=src/app.ts'",
+        "curl 'https://[::1]:8080/api?packages/app/target=packages/app/src/app.ts'",
+        "curl '--url=http://[2001:db8::1]:9000/v1?file=lib/out.txt'",
+        "curl '--url=http://[2001:db8::1]:9000/v1?file=packages/app/lib/out.txt'",
+        "curl '--url=http://[2001:db8::1]:9000/v1?packages/app/file=lib/out.txt'",
+        "curl '--url=http://[2001:db8::1]:9000/v1?packages/app/file=packages/app/lib/out.txt'",
+      ])
+      await withPssSession(
+        'fast-ipv6-url-speculative-allow',
+        (surface, value) => {
+          if (surface === 'bash') {
+            if (
+              value &&
+              (/\[[^\]]*packages\/app/.test(value) ||
+                /:packages\/app\/(?:8080|8443|9000)/.test(value) ||
+                (value.includes('2001:db8:85a3:8d3:1319:8a2e:370:7348') && value.includes('packages/app/')))
+            ) {
+              return { state: 'deny', matchedPattern: value, source: 'rule', origin: 'project' }
+            }
+            if (value && ipv6AllowCommands.has(value)) {
+              return { state: 'allow', matchedPattern: value, source: 'rule', origin: 'project' }
+            }
+            if (value && value.includes('packages/app/')) {
+              return { state: 'deny', matchedPattern: value, source: 'rule', origin: 'project' }
+            }
+            return { state: 'deny', matchedPattern: '*', source: 'rule', origin: 'project' }
+          }
+          return defaultAllowResolver(surface)
+        },
+        (service) => {
+          for (const cmd of [
+            "curl 'https://[2001:db8:85a3:8d3:1319:8a2e:370:7348]:8443/api/v1'",
+            "curl 'https://[::1]:8080/api?target=src/app.ts'",
+            "curl '--url=http://[2001:db8::1]:9000/v1?file=lib/out.txt'",
+          ]) {
+            assert.equal(
+              assertFastCheckCommandAllowed({ command: cmd, cwd: 'packages/app' }, workspace, service)
+                .command,
+              cmd,
+              `Expected IPv6 URL authority & port to remain intact for: ${cmd}`,
+            )
+          }
+        },
+      )
+
+      await withPssSession(
+        'fast-ipv6-url-speculative-deny',
+        (surface, value) => {
+          if (surface === 'bash') {
+            if (value === "curl '--url=https://[::1]:8443/api?target=src/app.ts'") {
+              return { state: 'allow', matchedPattern: value, source: 'rule', origin: 'project' }
+            }
+            if (value === "curl '--url=https://[::1]:8443/api?target=packages/app/src/app.ts'") {
+              return { state: 'deny', matchedPattern: value, source: 'rule', origin: 'project' }
+            }
+            return { state: 'deny', matchedPattern: '*', source: 'rule', origin: 'project' }
+          }
+          return defaultAllowResolver(surface)
+        },
+        (service) => {
+          assert.throws(
+            () =>
+              assertFastCheckCommandAllowed(
+                { command: "curl '--url=https://[::1]:8443/api?target=src/app.ts'", cwd: 'packages/app' },
+                workspace,
+                service,
+              ),
+            /PSS bash deny/,
+          )
+        },
+      )
+
+      await withPssSession(
+        'fast-ipv6-url-nonport-colon-deny',
+        (surface, value) => {
+          if (surface === 'bash') {
+            if (value === "curl 'https://[::1]:src/app.ts'") {
+              return { state: 'allow', matchedPattern: value, source: 'rule', origin: 'project' }
+            }
+            if (value === "curl 'https://[::1]:packages/app/src/app.ts'") {
+              return { state: 'deny', matchedPattern: value, source: 'rule', origin: 'project' }
+            }
+            return { state: 'deny', matchedPattern: '*', source: 'rule', origin: 'project' }
+          }
+          return defaultAllowResolver(surface)
+        },
+        (service) => {
+          assert.throws(
+            () =>
+              assertFastCheckCommandAllowed(
+                { command: "curl 'https://[::1]:src/app.ts'", cwd: 'packages/app' },
+                workspace,
+                service,
+              ),
+            /PSS bash deny/,
+          )
+        },
+      )
       await withPssSession('fast-round5-file-complexity', defaultAllowResolver, (service) => {
         assert.throws(
           () =>
@@ -2507,7 +2540,7 @@ describe('Phase 2 benchmark accounting (runSessionBenchmark)', () => {
                 type: 'toolCall',
                 id: 'tc2',
                 name: 'mh_fast_slices',
-                arguments: { requests: [{ path: 'src/a.ts', startLine: 1, endLine: 5 }] },
+                arguments: { slices: [{ path: 'src/a.ts', startLine: 1, endLine: 5 }] },
               },
               { type: 'toolCall', id: 'tc3', name: 'mh_fast_apply_edits', arguments: { edits: [] } },
               {

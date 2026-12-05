@@ -4,11 +4,6 @@ const maxPathBytes = 512
 const maxSegmentBytes = 256
 const maxSegments = 8
 
-export const palacePathLimits = {
-  maxPathBytes,
-  maxTokenLength: 684,
-} as const
-
 const tokenPattern = /^[A-Za-z0-9_-]{1,684}$/
 
 function refused(): never {

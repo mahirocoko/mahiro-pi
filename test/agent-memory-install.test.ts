@@ -19,10 +19,14 @@ test('absent-root explicit off/legacy standard installation refuses before profi
       mkdirSync(profile, { mode: 0o700 })
       const selected = JSON.stringify({ version: 2, root: join(profile, 'memory'), mode })
       writeFileSync(memorySelectionPath(profile), selected, { mode: 0o600 })
-      const result = spawnSync(process.execPath, [join(product, 'install.mjs'), '--agent-dir', profile], {
-        cwd: product,
-        encoding: 'utf8',
-      })
+      const result = spawnSync(
+        process.execPath,
+        [join(product, 'scripts/cli/install.mjs'), '--agent-dir', profile],
+        {
+          cwd: product,
+          encoding: 'utf8',
+        },
+      )
       assert.equal(result.status, 1)
       assert.match(result.stderr, /legacy\/off.*no initialized root/)
       assert.match(result.stderr, /wrote nothing/)

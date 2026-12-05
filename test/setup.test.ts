@@ -311,7 +311,7 @@ test('setup CLI previews by default; isolated HOME/override/apply/help/errors ne
       PI_CODING_AGENT_DIR: agent,
     }
     const cli = (...args: string[]) =>
-      spawnSync(process.execPath, [resolve(root, 'setup.mjs'), ...args], {
+      spawnSync(process.execPath, [resolve(root, 'scripts/cli/setup.mjs'), ...args], {
         cwd: directory,
         env,
         encoding: 'utf8',
@@ -324,7 +324,7 @@ test('setup CLI previews by default; isolated HOME/override/apply/help/errors ne
     assert.equal(cli('--apply').status, 0)
     assert.equal(JSON.parse(readFileSync(setupTarget(agent), 'utf8')).permission.skill, 'allow')
     assert.deepEqual(readdirSync(home), [])
-    const fallback = spawnSync(process.execPath, [resolve(root, 'setup.mjs'), '--plan'], {
+    const fallback = spawnSync(process.execPath, [resolve(root, 'scripts/cli/setup.mjs'), '--plan'], {
       cwd: directory,
       env: { HOME: home, PATH: process.env.PATH },
       encoding: 'utf8',

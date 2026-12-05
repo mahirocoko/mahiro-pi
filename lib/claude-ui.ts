@@ -23,7 +23,6 @@ export interface PresentationRenderers {
 
 // Clean presentation implementation. Visual references and palette provenance:
 // docs/claude-ui.md and THIRD_PARTY_NOTICES.md. No upstream entrypoints.
-export const CLAUDE_THEME = PALETTE_THEMES.claude
 export type Geometry = Pick<
   typeof import('@earendil-works/pi-tui'),
   | 'visibleWidth'

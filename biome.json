@@ -8,6 +8,7 @@
       "lib/**",
       "extensions/**",
       "test/**",
+      "scripts/**",
       "skills/**/*.mjs",
       "themes/**",
       "assets/**/*.json",

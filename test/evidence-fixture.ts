@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { after, afterEach } from 'node:test'
-import { cleanupStateFixtures, createStateFixture } from '../test-state.mjs'
+import { cleanupStateFixtures, createStateFixture } from '../scripts/lib/test-state.mjs'
 
 const base = path.resolve('.agent-state/runtime/evidence-port/fixtures')
 fs.mkdirSync(base, { recursive: true, mode: 0o700 })

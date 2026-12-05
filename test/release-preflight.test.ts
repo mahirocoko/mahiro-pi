@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import { releasePreflight } from '../check-release-preflight.mjs'
+import { releasePreflight } from '../scripts/checks/check-release-preflight.mjs'
 
 const outputs: Record<string, string> = {
   bun: '1.3.11\n',
@@ -67,7 +67,7 @@ test('release preflight reports all unavailable tools without accepting bad outp
 test('real CLI fails early on missing PATH tools, with no package-manager or download fallback', () => {
   const result = spawnSync(
     process.execPath,
-    [fileURLToPath(new URL('../check-release-preflight.mjs', import.meta.url))],
+    [fileURLToPath(new URL('../scripts/checks/check-release-preflight.mjs', import.meta.url))],
     {
       env: { ...process.env, PATH: '' },
       encoding: 'utf8',

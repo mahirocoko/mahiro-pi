@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -9,15 +8,7 @@ import * as sdk from '@earendil-works/pi-coding-agent'
 import type { ExtensionAPI, ExtensionFactory } from '@earendil-works/pi-coding-agent'
 import registerFast from '../extensions/mahiro-fast.ts'
 import { utf8ByteLength } from '../lib/fast/budget.ts'
-
-function runGit(cwd: string, args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    timeout: 15_000,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-}
+import { runGit } from './fixtures/fast-test-harness.ts'
 
 async function withSdkFixture(
   options: {

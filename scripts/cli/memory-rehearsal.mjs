@@ -1,4 +1,4 @@
-import { runMemoryRehearsal } from './lib/agent-memory/local/rehearsal.ts'
+import { runMemoryRehearsal } from '../../lib/agent-memory/local/rehearsal.ts'
 
 // Standalone, disconnected fixed-synthetic operator. No installed authority wiring.
 const args = process.argv.slice(2)
@@ -31,7 +31,7 @@ if (
 
 if (!valid) {
   console.error(
-    'Usage: node memory-rehearsal.mjs preview|apply|status|rollback --target /canonical/mahiro-memory-rehearsal-<16 lowercase hex>/shadow --fixture r6-basic-v1 [--operation <32 hex> --expect <64 hex> (apply/rollback only)]',
+    'Usage: node scripts/cli/memory-rehearsal.mjs preview|apply|status|rollback --target /canonical/mahiro-memory-rehearsal-<16 lowercase hex>/shadow --fixture r6-basic-v1 [--operation <32 hex> --expect <64 hex> (apply/rollback only)]',
   )
   process.exitCode = 2
 } else {

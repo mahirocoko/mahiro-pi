@@ -9,6 +9,7 @@ import {
 import {
   fastOutlineParameters,
   fastSlicesParameters,
+  type IFastToolRunOptions,
   runFastOutline,
   runFastSlices,
 } from '../lib/fast/slices.ts'
@@ -406,6 +407,47 @@ export function registerFast(pi: ExtensionAPI): void {
     return { action: 'handled' }
   })
 
+  const executeFastTool = async <
+    TParams,
+    TResult extends {
+      text: string
+      bytes: number
+      fullBytes: number
+      truncated: boolean
+      spillPath?: string | undefined
+    },
+  >(
+    runner: (params: TParams, options: IFastToolRunOptions) => Promise<TResult>,
+    params: TParams,
+    signal: AbortSignal | undefined,
+    ctx: ExtensionContext,
+    buildExtraDetails: (result: TResult) => Record<string, unknown>,
+    includeSignal = false,
+  ) => {
+    if (signal?.aborted) {
+      throw new Error('Aborted')
+    }
+    const result = await runner(params, {
+      cwd: ctx.cwd,
+      sessionId: getSessionId(ctx),
+      approvals: state.approvals,
+      ...(includeSignal ? { signal } : {}),
+    })
+    if (signal?.aborted) {
+      throw new Error('Aborted')
+    }
+    return {
+      content: [{ type: 'text' as const, text: result.text }],
+      details: {
+        bytes: result.bytes,
+        fullBytes: result.fullBytes,
+        truncated: result.truncated,
+        spillPath: result.spillPath,
+        ...buildExtraDetails(result),
+      },
+    }
+  }
+
   pi.registerTool({
     name: 'mh_fast_outline',
     label: 'Fast Outline',
@@ -419,28 +461,10 @@ export function registerFast(pi: ExtensionAPI): void {
       idempotentHint: true,
       openWorldHint: false,
     },
-    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-      if (signal?.aborted) {
-        throw new Error('Aborted')
-      }
-      const result = await runFastOutline(params, {
-        cwd: ctx.cwd,
-        sessionId: getSessionId(ctx),
-        approvals: state.approvals,
-      })
-      if (signal?.aborted) {
-        throw new Error('Aborted')
-      }
-      return {
-        content: [{ type: 'text', text: result.text }],
-        details: {
-          bytes: result.bytes,
-          fullBytes: result.fullBytes,
-          truncated: result.truncated,
-          spillPath: result.spillPath,
-          filesRead: result.filesRead,
-        },
-      }
+    execute(_toolCallId, params, signal, _onUpdate, ctx) {
+      return executeFastTool(runFastOutline, params, signal, ctx, (result) => ({
+        filesRead: result.filesRead,
+      }))
     },
   })
 
@@ -457,28 +481,10 @@ export function registerFast(pi: ExtensionAPI): void {
       idempotentHint: true,
       openWorldHint: false,
     },
-    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-      if (signal?.aborted) {
-        throw new Error('Aborted')
-      }
-      const result = await runFastSlices(params, {
-        cwd: ctx.cwd,
-        sessionId: getSessionId(ctx),
-        approvals: state.approvals,
-      })
-      if (signal?.aborted) {
-        throw new Error('Aborted')
-      }
-      return {
-        content: [{ type: 'text', text: result.text }],
-        details: {
-          bytes: result.bytes,
-          fullBytes: result.fullBytes,
-          truncated: result.truncated,
-          spillPath: result.spillPath,
-          filesRead: result.filesRead,
-        },
-      }
+    execute(_toolCallId, params, signal, _onUpdate, ctx) {
+      return executeFastTool(runFastSlices, params, signal, ctx, (result) => ({
+        filesRead: result.filesRead,
+      }))
     },
   })
 
@@ -495,32 +501,20 @@ export function registerFast(pi: ExtensionAPI): void {
       idempotentHint: false,
       openWorldHint: false,
     },
-    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-      if (signal?.aborted) {
-        throw new Error('Aborted')
-      }
-      const result = await runFastApplyEdits(params, {
-        cwd: ctx.cwd,
-        sessionId: getSessionId(ctx),
-        approvals: state.approvals,
+    execute(_toolCallId, params, signal, _onUpdate, ctx) {
+      return executeFastTool(
+        runFastApplyEdits,
+        params,
         signal,
-      })
-      if (signal?.aborted) {
-        throw new Error('Aborted')
-      }
-      return {
-        content: [{ type: 'text', text: result.text }],
-        details: {
-          bytes: result.bytes,
-          fullBytes: result.fullBytes,
-          truncated: result.truncated,
-          spillPath: result.spillPath,
+        ctx,
+        (result) => ({
           dryRun: result.dryRun,
           filesModified: result.filesModified,
           editsApplied: result.editsApplied,
           totalReplacements: result.totalReplacements,
-        },
-      }
+        }),
+        true,
+      )
     },
   })
 
@@ -537,26 +531,13 @@ export function registerFast(pi: ExtensionAPI): void {
       idempotentHint: false,
       openWorldHint: true,
     },
-    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-      if (signal?.aborted) {
-        throw new Error('Aborted')
-      }
-      const result = await runFastChecks(params, {
-        cwd: ctx.cwd,
-        sessionId: getSessionId(ctx),
-        approvals: state.approvals,
+    execute(_toolCallId, params, signal, _onUpdate, ctx) {
+      return executeFastTool(
+        runFastChecks,
+        params,
         signal,
-      })
-      if (signal?.aborted) {
-        throw new Error('Aborted')
-      }
-      return {
-        content: [{ type: 'text', text: result.text }],
-        details: {
-          bytes: result.bytes,
-          fullBytes: result.fullBytes,
-          truncated: result.truncated,
-          spillPath: result.spillPath,
+        ctx,
+        (result) => ({
           total: result.total,
           passed: result.passed,
           failed: result.failed,
@@ -565,8 +546,9 @@ export function registerFast(pi: ExtensionAPI): void {
           skipped: result.skipped,
           aborted: result.aborted,
           allPassed: result.allPassed,
-        },
-      }
+        }),
+        true,
+      )
     },
   })
 }

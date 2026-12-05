@@ -294,7 +294,7 @@ try {
     'install.log',
     command([
       process.execPath,
-      path.join(product, 'install.mjs'),
+      path.join(product, 'scripts/cli/install.mjs'),
       '--agent-dir',
       profile,
       '--managed-writer-model',

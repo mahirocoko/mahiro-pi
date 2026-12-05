@@ -569,7 +569,8 @@ test('extension, kernel, installer, and profile sources do not import the projec
     }
   }
   for (const directory of ['extensions', 'lib/kernel', 'lib/guards', 'agents']) walk(join(root, directory))
-  for (const name of ['package.json', 'install.mjs', 'bootstrap.mjs']) files.push(join(root, name))
+  for (const name of ['package.json', 'scripts/cli/install.mjs', 'scripts/cli/bootstrap.mjs'])
+    files.push(join(root, name))
   const needles = ['local/projection', 'compileLocalMemoryPrompt', 'readLocalMemory', 'listLocalMemory']
   const hits = files.filter((path) => needles.some((needle) => readFileSync(path, 'utf8').includes(needle)))
   assert.deepEqual(hits, [])

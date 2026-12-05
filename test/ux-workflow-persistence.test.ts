@@ -4,7 +4,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { spawn } from 'node:child_process'
 import test from 'node:test'
-import { cleanupStateFixtures, createStateFixture } from '../test-state.mjs'
+import { cleanupStateFixtures, createStateFixture } from '../scripts/lib/test-state.mjs'
 
 const base = path.resolve('.agent-state/runtime/ux-workflow-port/persistence')
 fs.mkdirSync(base, { recursive: true, mode: 0o700 })

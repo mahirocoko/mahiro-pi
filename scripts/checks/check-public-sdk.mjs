@@ -3,14 +3,14 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { cleanupStateFixtures, stateRoot, measureState, stateRuntimeDirectory } from './test-state.mjs'
+import { cleanupStateFixtures, stateRoot, measureState, stateRuntimeDirectory } from '../lib/test-state.mjs'
 import { resolveConcurrency } from './check-source.mjs'
-import { runNaturalCheck } from './lib/guards/test/natural-check-runner.mjs'
+import { runNaturalCheck } from '../../lib/guards/test/natural-check-runner.mjs'
 import {
   stagePermissionFixture,
   productRoot,
   publicModules,
-} from './lib/guards/test/permission-patch-fixture.mjs'
+} from '../../lib/guards/test/permission-patch-fixture.mjs'
 
 for (const name of [
   '@earendil-works/pi-coding-agent',
@@ -81,7 +81,7 @@ try {
   )
   const preview = spawnSync(
     process.execPath,
-    [path.join(cli.primary, 'bootstrap.mjs'), '--manifest', manifest, '--plan'],
+    [path.join(cli.primary, 'scripts/cli/bootstrap.mjs'), '--manifest', manifest, '--plan'],
     { encoding: 'utf8', timeout: 240000, maxBuffer: 8 * 1024 * 1024 },
   )
   fs.writeFileSync(path.join(cli.root, 'bootstrap-preview.log'), preview.stdout + preview.stderr)
@@ -93,9 +93,10 @@ try {
   // Offline adoption requires the existing public owner's winning-surface attestation.
   // Keep ordinary targets on their unchanged fixture and scope the attested supply to this target.
   const maintenanceStage = stageOwned({ patched: true })
+  fs.mkdirSync(path.join(maintenanceStage.primary, 'scripts/cli'), { recursive: true })
   fs.copyFileSync(
-    path.join(productRoot, 'memory-maintenance.mjs'),
-    path.join(maintenanceStage.primary, 'memory-maintenance.mjs'),
+    path.join(productRoot, 'scripts/cli/memory-maintenance.mjs'),
+    path.join(maintenanceStage.primary, 'scripts/cli/memory-maintenance.mjs'),
   )
   const files = [
     'kernel-patch-test.mjs',

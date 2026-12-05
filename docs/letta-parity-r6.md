@@ -154,7 +154,7 @@ R6-I/O/H, not inferred from these fixtures.
 
 ## Fixed-synthetic rehearsal operator
 
-`node memory-rehearsal.mjs` is a standalone source operator, not an installed Pi
+`node scripts/cli/memory-rehearsal.mjs` is a standalone source operator, not an installed Pi
 command, migration product or live authority selector. It accepts exactly
 `preview|apply|status|rollback`, `--target` and `--fixture r6-basic-v1`.
 `apply` and `rollback` additionally require the exact `--operation` and `--expect`
@@ -171,10 +171,10 @@ that dedicated parent to contain only `shadow` (plus the held sibling claim).
 It does not create a directory for you or adopt a populated shadow.
 
 ```text
-node memory-rehearsal.mjs preview --target <canonical-disposable-parent>/shadow --fixture r6-basic-v1
-node memory-rehearsal.mjs apply --target <same-target> --fixture r6-basic-v1 --operation <preview-operation> --expect <preview-expect>
-node memory-rehearsal.mjs status --target <same-target> --fixture r6-basic-v1
-node memory-rehearsal.mjs rollback --target <same-target> --fixture r6-basic-v1 --operation <preview-operation> --expect <preview-expect>
+node scripts/cli/memory-rehearsal.mjs preview --target <canonical-disposable-parent>/shadow --fixture r6-basic-v1
+node scripts/cli/memory-rehearsal.mjs apply --target <same-target> --fixture r6-basic-v1 --operation <preview-operation> --expect <preview-expect>
+node scripts/cli/memory-rehearsal.mjs status --target <same-target> --fixture r6-basic-v1
+node scripts/cli/memory-rehearsal.mjs rollback --target <same-target> --fixture r6-basic-v1 --operation <preview-operation> --expect <preview-expect>
 ```
 
 Preview is **non-mutating for target contents**, not globally read-only: it

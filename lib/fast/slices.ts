@@ -5,12 +5,8 @@
 
 import type { Static } from 'typebox'
 import { Type } from 'typebox'
-import {
-  DEFAULT_INLINE_MAX_BYTES,
-  fitSectionsToByteBudget,
-  sliceUtf8Bytes,
-  utf8ByteLength,
-} from './budget.ts'
+import { DEFAULT_INLINE_MAX_BYTES, fitSectionsToByteBudget } from './budget.ts'
+import { fastMaxBytesSchema } from './utils.ts'
 import { extractFileOutline, packOutlineToBudget } from './outline.ts'
 import type { IFastApprovalLedger, IVerifiedReadPath, IVerifiedTextFile } from './security.ts'
 import { assertFastReadPathAllowed, assertFastToolAuthorized, readVerifiedTextFile } from './security.ts'
@@ -26,13 +22,7 @@ export const fastOutlineParameters = Type.Object(
       maxItems: 24,
       description: 'Workspace-relative or absolute paths within the active workspace to outline.',
     }),
-    maxBytes: Type.Optional(
-      Type.Integer({
-        minimum: 512,
-        maximum: 65_536,
-        description: 'Maximum UTF-8 byte budget for the inline response (default 8800).',
-      }),
-    ),
+    maxBytes: fastMaxBytesSchema,
   },
   { additionalProperties: false },
 )
@@ -55,13 +45,7 @@ export const fastSlicesParameters = Type.Object(
       maxItems: 24,
       description: 'List of slices as "path:start-end" strings or { path, startLine, endLine } objects.',
     }),
-    maxBytes: Type.Optional(
-      Type.Integer({
-        minimum: 512,
-        maximum: 65_536,
-        description: 'Maximum UTF-8 byte budget for the inline response (default 8800).',
-      }),
-    ),
+    maxBytes: fastMaxBytesSchema,
   },
   { additionalProperties: false },
 )

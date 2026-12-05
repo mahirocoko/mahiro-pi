@@ -202,7 +202,7 @@ appendix alone closes no implementation gap.
 ### G11 — Config-root isolation audit missing · Medium–High · B
 
 - **Outcome:** custom profile data and protection paths never disagree.
-- **Mahiro:** `install.mjs`, `lib/bootstrap.ts`, `lib/kernel/index.ts`,
+- **Mahiro:** `scripts/cli/install.mjs`, `lib/bootstrap.ts`, `lib/kernel/index.ts`,
   memory runtimes and `lib/guards/**` resolve distinct profile/root inputs.
 - **Letta:** `src/utils/settings-path.ts`, `settings-manager.ts`,
   `permissions/memory-paths.ts`, `permissions/sandbox-policy.ts`,
@@ -304,7 +304,7 @@ appendix alone closes no implementation gap.
 
 - **Outcome:** useful procedures are discoverable without silent installation authority.
 - **Mahiro:** `agents/managed-memory-writer.md` is guidance, enforced by memory
-  runtimes; `engine/schema.ts` restricts paths; `install.mjs` owns package roles.
+  runtimes; `engine/schema.ts` restricts paths; `scripts/cli/install.mjs` owns package roles.
 - **Letta:** `src/agent/subagents/builtin/reflection-v2.md` informs the executable
   `memory-worker.ts`; `memory-format.ts` and prompt compilation separate skills.
 - **Close:** R2 G-SKILL and R8; preserve core/deferred guidance quality, zero new
@@ -375,7 +375,7 @@ appendix alone closes no implementation gap.
 
 - **Outcome:** a green test cannot conceal the wrong user contract.
 - **Mahiro:** `test/agent-memory-local-*.test.ts`, live memory tests and
-  `check-public-sdk.mjs` cover distinct local and host seams.
+  `scripts/checks/check-public-sdk.mjs` cover distinct local and host seams.
 - **Letta:** executable owners in G01–G27, with their adjacent tests, define the
   reference behavior; test names alone do not establish production wiring.
 - **Close:** R0-04 and R8; label every claim L/D/N/I/O/H and include a plausible

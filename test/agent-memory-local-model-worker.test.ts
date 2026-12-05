@@ -801,7 +801,8 @@ test('extension, kernel, installer, and profile sources do not import the model 
   }
   for (const directory of ['extensions', 'lib/kernel', 'lib/guards', 'lib/agent-memory', 'agents'])
     walk(join(root, directory))
-  for (const name of ['package.json', 'install.mjs', 'bootstrap.mjs']) files.push(join(root, name))
+  for (const name of ['package.json', 'scripts/cli/install.mjs', 'scripts/cli/bootstrap.mjs'])
+    files.push(join(root, name))
   const hits: string[] = []
   for (const path of files) {
     if (skip.has(path)) continue

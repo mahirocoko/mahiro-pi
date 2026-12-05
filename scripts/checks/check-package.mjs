@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
-const root = fileURLToPath(new URL('.', import.meta.url))
+const root = fileURLToPath(new URL('../..', import.meta.url))
 const manifest = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'))
 assert.equal(manifest.name, '@mahirocoko/mahiro-pi')
 assert.equal(manifest.version, '0.21.1')
@@ -75,21 +75,21 @@ assert.deepEqual(
 assert.equal(manifest.devDependencies['@biomejs/biome'], '2.5.14')
 assert.equal(manifest.devDependencies.typescript, '6.0.3')
 assert.equal(manifest.devDependencies['@types/node'], '22.19.19')
-assert.equal(manifest.scripts['check:types'], 'node check-types.mjs')
+assert.equal(manifest.scripts['check:types'], 'node scripts/checks/check-types.mjs')
 assert.equal(manifest.scripts.check, 'pnpm check:fast')
 assert.equal(
   manifest.scripts['check:fast'],
-  'pnpm check:state && pnpm check:types && pnpm check:format && node check-package.mjs && pnpm check:docs',
+  'pnpm check:state && pnpm check:types && pnpm check:format && node scripts/checks/check-package.mjs && pnpm check:docs',
 )
-assert.equal(manifest.scripts['check:source'], 'node check-source.mjs && pnpm check:state')
+assert.equal(manifest.scripts['check:source'], 'node scripts/checks/check-source.mjs && pnpm check:state')
 assert.equal(
   manifest.scripts['check:release'],
   'pnpm check:release:preflight && pnpm check:fast && pnpm check:source && pnpm check:public-sdk && pnpm check:state',
 )
-assert.equal(manifest.scripts['check:release:preflight'], 'node check-release-preflight.mjs')
+assert.equal(manifest.scripts['check:release:preflight'], 'node scripts/checks/check-release-preflight.mjs')
 assert.equal(manifest.scripts.test, 'pnpm check:source')
-assert.equal(manifest.scripts['check:state'], 'node check-state.mjs')
-assert.equal(manifest.scripts['check:public-sdk'], 'node check-public-sdk.mjs')
+assert.equal(manifest.scripts['check:state'], 'node scripts/checks/check-state.mjs')
+assert.equal(manifest.scripts['check:public-sdk'], 'node scripts/checks/check-public-sdk.mjs')
 assert.equal(manifest.scripts.format, 'biome format --write .')
 assert.equal(manifest.scripts['check:format'], 'biome format .')
 const biome = JSON.parse(await readFile(resolve(root, 'biome.json'), 'utf8'))
@@ -110,6 +110,7 @@ for (const pattern of [
   'lib/**',
   'extensions/**',
   'test/**',
+  'scripts/**',
   'themes/**',
   'assets/**/*.json',
   '!!.agent-state',
@@ -123,21 +124,27 @@ for (const pattern of [
 ])
   assert.ok(!biome.files.includes.includes(pattern), `Deleted runtime guard must not be excluded: ${pattern}`)
 assert.equal(manifest.letta, undefined)
-assert.equal(manifest.scripts.setup, 'node setup.mjs')
-assert.equal(manifest.scripts.bootstrap, 'node bootstrap.mjs')
+assert.equal(manifest.scripts.setup, 'node scripts/cli/setup.mjs')
+assert.equal(manifest.scripts.bootstrap, 'node scripts/cli/bootstrap.mjs')
 const imports = (source) =>
   ts
     .createSourceFile('source.ts', source, ts.ScriptTarget.Latest)
     .statements.filter(ts.isImportDeclaration)
     .map((entry) => entry.moduleSpecifier.text)
-assert.ok(imports(await readFile(resolve(root, 'bootstrap.mjs'), 'utf8')).includes('./lib/bootstrap.ts'))
+assert.ok(
+  imports(await readFile(resolve(root, 'scripts/cli/bootstrap.mjs'), 'utf8')).includes(
+    '../../lib/bootstrap.ts',
+  ),
+)
 assert.ok(
   (await readFile(resolve(root, 'lib/bootstrap.ts'), 'utf8')).includes('export const inspectBootstrap'),
 )
 assert.ok(
   /(['"])agent_memory_manage\1/.test(await readFile(resolve(root, 'lib/bootstrap-native.mjs'), 'utf8')),
 )
-assert.ok(imports(await readFile(resolve(root, 'setup.mjs'), 'utf8')).includes('./lib/setup.ts'))
+assert.ok(
+  imports(await readFile(resolve(root, 'scripts/cli/setup.mjs'), 'utf8')).includes('../../lib/setup.ts'),
+)
 assert.ok((await readFile(resolve(root, 'lib/setup.ts'), 'utf8')).includes('export const planSetup'))
 assert.deepEqual(manifest.pi.skills, ['./skills'])
 assert.deepEqual(manifest.pi.themes, [
@@ -157,27 +164,18 @@ assert.ok(
   'Expected --compare-source <old-pi-root>',
 )
 const original = args.length ? resolve(args[1]) : undefined
-const roots = new Set(['extensions', 'lib', 'test', 'docs', 'agents', 'skills', 'themes', 'assets'])
-const files = new Set([
-  'package.json',
-  'AGENTS.md',
-  'README.md',
-  'check-package.mjs',
-  'check-types.mjs',
-  'check-docs.mjs',
-  'check-source.mjs',
-  'check-public-sdk.mjs',
-  'check-state.mjs',
-  'test-state.mjs',
-  'biome.json',
-  'tsconfig.json',
-  'setup.mjs',
-  'bootstrap.mjs',
-  'install.mjs',
-  'goal-preview.mjs',
-  'check-geometry.ts',
-  '.gitignore',
+const roots = new Set([
+  'extensions',
+  'lib',
+  'test',
+  'docs',
+  'agents',
+  'skills',
+  'themes',
+  'assets',
+  'scripts',
 ])
+const files = new Set(['package.json', 'AGENTS.md', 'README.md', 'biome.json', 'tsconfig.json', '.gitignore'])
 let compared = 0
 async function inspect(directory = '') {
   for (const item of await readdir(resolve(root, directory), { withFileTypes: true })) {

@@ -4,7 +4,7 @@ import { rtkCandidate, registerRTK, resolveRTKRewrite } from '../lib/rtk.ts'
 import fs from 'node:fs'
 import path from 'node:path'
 import { installRTKHelper } from '../lib/guards/test/rtk-helper-fixture.mjs'
-import { createStateFixture } from '../test-state.mjs'
+import { createStateFixture } from '../scripts/lib/test-state.mjs'
 
 const synthetic = createStateFixture(
   path.resolve(import.meta.dirname, '..'),

@@ -92,5 +92,5 @@ The existing engine SDK fixtures require the existing public-package staging
 owner (`stagePermissionFixture({ patched: false })`), because they resolve
 `lib/guards/node_modules` in that owned stage. Do not create a sibling-runtime
 supply or change their contract to mask missing staging. The new fixture is
-also in the explicit `check-public-sdk.mjs` inventory, but aggregate suites
+also in the explicit `scripts/checks/check-public-sdk.mjs` inventory, but aggregate suites
 are not required for this bounded checkpoint.

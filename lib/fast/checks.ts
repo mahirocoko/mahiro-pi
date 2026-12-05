@@ -19,6 +19,7 @@ import type { IVerifiedCheckCommand } from './security.ts'
 import { assertFastCheckCommandAllowed, assertFastToolAuthorized } from './security.ts'
 import type { IFastToolRunOptions } from './slices.ts'
 import { finalizeWithOptionalSpill } from './spill.ts'
+import { fastMaxBytesSchema } from './utils.ts'
 
 export const MAX_FAST_CHECKS = 12
 export const DEFAULT_CHECK_CONCURRENCY = 4
@@ -78,13 +79,7 @@ export const fastChecksParameters = Type.Object(
         description: 'Default timeout per check in milliseconds (default 60000, max 300000).',
       }),
     ),
-    maxBytes: Type.Optional(
-      Type.Integer({
-        minimum: 512,
-        maximum: 65_536,
-        description: 'Maximum UTF-8 byte budget for the inline response (default 8800).',
-      }),
-    ),
+    maxBytes: fastMaxBytesSchema,
   },
   { additionalProperties: false },
 )

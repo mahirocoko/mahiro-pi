@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { after, test } from 'node:test'
-import { createStateFixture } from '../test-state.mjs'
+import { createStateFixture } from '../scripts/lib/test-state.mjs'
 import {
   parseRTKStats,
   readRTKStats,

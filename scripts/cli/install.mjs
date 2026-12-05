@@ -4,11 +4,11 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { resolveAgentDir } from './lib/setup.ts'
-import { applyBootstrap, bootstrapSummary, inspectBootstrap } from './lib/bootstrap.ts'
-import { starterCore } from './lib/agent-memory/starter.ts'
-import { validateWriterRoute } from './lib/agent-memory/writer-route.ts'
-import { readMemorySelection } from './lib/agent-memory/profile.ts'
+import { resolveAgentDir } from '../../lib/setup.ts'
+import { applyBootstrap, bootstrapSummary, inspectBootstrap } from '../../lib/bootstrap.ts'
+import { starterCore } from '../../lib/agent-memory/starter.ts'
+import { validateWriterRoute } from '../../lib/agent-memory/writer-route.ts'
+import { readMemorySelection } from '../../lib/agent-memory/profile.ts'
 
 let scaffoldDirectory
 let inspectMemory = false
@@ -67,7 +67,7 @@ try {
         version: 1,
         agentDir: profile,
         sources: {
-          pi: fileURLToPath(new URL('./', import.meta.url)).replace(/\/$/, ''),
+          pi: fileURLToPath(new URL('../..', import.meta.url)).replace(/\/$/, ''),
         },
         components: {
           packages: true,

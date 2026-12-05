@@ -12,6 +12,6 @@
     "types": ["node"],
     "skipLibCheck": true
   },
-  "include": ["lib/**/*.ts", "extensions/**/*.ts", "test/**/*.ts", "check-geometry.ts"],
+  "include": ["lib/**/*.ts", "extensions/**/*.ts", "test/**/*.ts", "scripts/**/*.ts"],
   "exclude": ["node_modules", ".agent-state", "test/oracles"]
 }

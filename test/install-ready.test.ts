@@ -14,7 +14,7 @@ import { installRTKHelper } from '../lib/guards/test/rtk-helper-fixture.mjs'
 import { resolveEvidenceBinding, readEvidenceState } from '../lib/evidence/store.ts'
 import { resolveUXBinding, readUXState } from '../lib/ux-workflow/store.ts'
 import { resolveRunBinding, readRunState } from '../lib/execution-run/store.ts'
-import { cleanupStateFixtures, createStateFixture } from '../test-state.mjs'
+import { cleanupStateFixtures, createStateFixture } from '../scripts/lib/test-state.mjs'
 
 const product = path.resolve(import.meta.dirname, '..')
 const evidence = path.join(
@@ -113,17 +113,21 @@ test('owned profile upgrade: aliased Root, redundant guard package/bootstrap, ad
   }
   try {
     const install = (args: string[] = ['--remove-default-deny']) =>
-      spawnSync(process.execPath, [path.join(product, 'install.mjs'), '--agent-dir', profile, ...args], {
-        cwd: projectA,
-        env: {
-          ...process.env,
-          GIT_CONFIG_GLOBAL: '/dev/null',
-          GIT_CONFIG_NOSYSTEM: '1',
+      spawnSync(
+        process.execPath,
+        [path.join(product, 'scripts/cli/install.mjs'), '--agent-dir', profile, ...args],
+        {
+          cwd: projectA,
+          env: {
+            ...process.env,
+            GIT_CONFIG_GLOBAL: '/dev/null',
+            GIT_CONFIG_NOSYSTEM: '1',
+          },
+          encoding: 'utf8',
+          timeout: 120000,
+          maxBuffer: 8 * 1024 * 1024,
         },
-        encoding: 'utf8',
-        timeout: 120000,
-        maxBuffer: 8 * 1024 * 1024,
-      })
+      )
     const beforeSettings = fs.readFileSync(path.join(profile, 'settings.json'))
     const beforePolicy = fs.readFileSync(policyFile)
     for (const args of [[], ['--preview']]) {

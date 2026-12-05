@@ -5,7 +5,6 @@
 
 export const DEFAULT_INLINE_MAX_BYTES = 8_800
 export const DEFAULT_SNAPSHOT_MAX_BYTES = 1_500
-export const DEFAULT_SPILL_FOOTER_RESERVE_BYTES = 320
 
 function isHighSurrogate(code: number): boolean {
   return code >= 0xd800 && code <= 0xdbff

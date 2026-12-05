@@ -25,7 +25,7 @@ function fixture() {
   mkdirSync(target)
   const base = ['--target', target, '--fixture', 'r6-basic-v1']
   const run = (...args: string[]) =>
-    spawnSync(process.execPath, ['memory-rehearsal.mjs', ...args], {
+    spawnSync(process.execPath, ['scripts/cli/memory-rehearsal.mjs', ...args], {
       cwd: process.cwd(),
       encoding: 'utf8',
       timeout: 30000,

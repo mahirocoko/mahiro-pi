@@ -40,7 +40,7 @@ const {
 } = candidate.bootstrap
 import { setupTarget } from '../lib/setup.ts'
 import { featureCapability } from '../lib/feature-data.ts'
-import { cleanupStateFixtures, createStateFixture } from '../test-state.mjs'
+import { cleanupStateFixtures, createStateFixture } from '../scripts/lib/test-state.mjs'
 
 const activeProduct = resolve(import.meta.dirname, '..')
 const product = candidate.primary
@@ -133,7 +133,7 @@ test('native basic CLI opt-in previews only an explicitly disposable agent direc
       const result = spawnSync(
         process.execPath,
         [
-          join(activeProduct, 'install.mjs'),
+          join(activeProduct, 'scripts/cli/install.mjs'),
           '--agent-dir',
           agentDir,
           '--preview',
@@ -602,7 +602,7 @@ test('git-commit skill CLI choices preview without writes and reject conflicting
   const run = (flags: string[]) =>
     spawnSync(
       process.execPath,
-      [join(activeProduct, 'install.mjs'), '--agent-dir', agentDir, '--preview', ...flags],
+      [join(activeProduct, 'scripts/cli/install.mjs'), '--agent-dir', agentDir, '--preview', ...flags],
       {
         cwd: activeProduct,
         encoding: 'utf8',
@@ -1124,7 +1124,7 @@ test('explicit memory inspection exposes bounded typed metadata only and preserv
           const result = spawnSync(
             process.execPath,
             [
-              join(activeProduct, 'install.mjs'),
+              join(activeProduct, 'scripts/cli/install.mjs'),
               '--agent-dir',
               root,
               '--preview',
@@ -1309,7 +1309,7 @@ test('install CLI refuses memory inspection without preview before creating a pr
   const agentDir = join(candidate.root, 'inspect-without-preview')
   const result = spawnSync(
     process.execPath,
-    [join(activeProduct, 'install.mjs'), '--agent-dir', agentDir, '--inspect-memory'],
+    [join(activeProduct, 'scripts/cli/install.mjs'), '--agent-dir', agentDir, '--inspect-memory'],
     {
       cwd: activeProduct,
       encoding: 'utf8',
@@ -1497,11 +1497,15 @@ localTest(
       const manifest = join(root, 'bootstrap.json')
       put(manifest, r)
       const cli = (...args: string[]) =>
-        spawnSync(process.execPath, [join(product, 'bootstrap.mjs'), '--manifest', manifest, ...args], {
-          cwd: product,
-          encoding: 'utf8',
-          timeout: 30000,
-        })
+        spawnSync(
+          process.execPath,
+          [join(product, 'scripts/cli/bootstrap.mjs'), '--manifest', manifest, ...args],
+          {
+            cwd: product,
+            encoding: 'utf8',
+            timeout: 30000,
+          },
+        )
       assert.notEqual(cli('--apply').status, 0)
       const preview = cli('--plan')
       assert.equal(preview.status, 0, preview.stderr)

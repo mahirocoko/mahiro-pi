@@ -1221,16 +1221,20 @@ test('interrupted running recovery stays coordinator-owned and pathless', async 
 })
 
 test('synthetic preview command serves a fresh loopback page and does not take a state path', async () => {
-  const help = spawnSync(process.execPath, ['palace-preview.mjs', '--help'], {
+  const help = spawnSync(process.execPath, ['scripts/cli/palace-preview.mjs', '--help'], {
     cwd: repoRoot,
     encoding: 'utf8',
   })
   assert.equal(help.status, 0)
   assert.match(help.stdout, /not live authority|does not read a private memory root/)
-  const refused = spawnSync(process.execPath, ['palace-preview.mjs', '--root', '/tmp/not-a-root'], {
-    cwd: repoRoot,
-    encoding: 'utf8',
-  })
+  const refused = spawnSync(
+    process.execPath,
+    ['scripts/cli/palace-preview.mjs', '--root', '/tmp/not-a-root'],
+    {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    },
+  )
   assert.equal(refused.status, 1)
   assert.match(refused.stderr, /does not accept a state path/)
   assert.equal(refused.stderr.includes('/tmp/not-a-root'), false)
@@ -1256,7 +1260,7 @@ test('synthetic preview command serves a fresh loopback page and does not take a
     await opened.close()
     await opened.close()
   }
-  const child = spawn(process.execPath, ['palace-preview.mjs'], {
+  const child = spawn(process.execPath, ['scripts/cli/palace-preview.mjs'], {
     cwd: repoRoot,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -2565,7 +2569,7 @@ test('preview server and entrypoint do not import job or extension owners', () =
     'lib/agent-memory/local/palace-page.ts',
     'lib/agent-memory/local/palace-server.ts',
     'lib/agent-memory/local/preview.ts',
-    'palace-preview.mjs',
+    'scripts/cli/palace-preview.mjs',
   ]) {
     const source = readFileSync(join(repoRoot, relative), 'utf8')
     assert.equal(source.includes('jobs.ts'), false, relative)

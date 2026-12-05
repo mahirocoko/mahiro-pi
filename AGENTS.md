@@ -257,9 +257,9 @@ or pin maintained runtime code as original upstream bytes.
 `pnpm check` / `check:fast` include types, formatting, package/docs and read-only
 state-budget gates, not behavioral suites. `check:source` and `check:public-sdk`
 are separate heavy tiers; `check:release` explicitly combines all tiers. `tsconfig.json` owns strict NodeNext/noEmit checking with explicit Node 22
-types; `check-types.mjs` verifies every authored TS file under lib/extensions/test
-and root TS tooling is actually in the compiler program, and refuses private or
-oracle inputs. JS interoperability uses inference with `checkJs: false`; this is
+types; `scripts/checks/check-types.mjs` verifies every authored TS file under
+lib/extensions/test/scripts is actually in the compiler program, and refuses
+private or oracle inputs. JS interoperability uses inference with `checkJs: false`; this is
 not full JS checking. `skipLibCheck: true` skips external declaration diagnostics,
 not authored TypeScript. Use the pinned public TypeScript/Node types devDependencies;
 never host internals, fake SDK declarations or blanket source suppressions.

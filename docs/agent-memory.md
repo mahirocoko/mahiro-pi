@@ -1087,7 +1087,7 @@ source checks or installing files do not prove that old writers have stopped. Al
 over-capacity or ambiguous stores remain HOLD; recovery never deletes unreviewed episodes
 to make a bound pass.
 
-The separate explicit `memory-maintenance.mjs --episodes` selector uses the existing
+The separate explicit `scripts/cli/memory-maintenance.mjs --episodes` selector uses the existing
 idle ephemeral primary offline owner: exact-root PSS authority is rechecked throughout,
 with the same affirmative known-profile-closed/no-new-cooperative-writers assurance and
 fixed system `lsof` tree-FD/cwd inspection. Episode recovery also requires an idle
@@ -1127,7 +1127,7 @@ or general-purpose repair is provided.
 
 ## Destructive offline reset (ABI2)
 
-The separate native [`memory-maintenance.mjs --reset` operator](bootstrap.md#destructive-reset-separate-human-authorization)
+The separate native [`scripts/cli/memory-maintenance.mjs --reset` operator](bootstrap.md#destructive-reset-separate-human-authorization)
 requires explicit human authorization to destroy the entire canonical standard
 `<agentDir>/memory`, **without any backup or reinitialization**. It is not recovery,
 retirement, migration or logical forgetting. Existing recovery/retirement paths are
@@ -1379,7 +1379,7 @@ human acceptance.
 
 ### Terminal draft archive
 
-A separate opt-in on the same operator, `memory-maintenance.mjs --drafts`,
+A separate opt-in on the same operator, `scripts/cli/memory-maintenance.mjs --drafts`,
 archives retained ABI2 draft manifests that are strictly `cancelled` or
 `committed`, have an empty overlay, and are not referenced by a parsed journal.
 Open, ready, conflict, dirty, malformed, journal-referenced and unstable
@@ -1442,7 +1442,7 @@ change HEAD.
 
 ### Explicit reversible clean-open parking
 
-`memory-maintenance.mjs --drafts --park-open` is a distinct offline opt-in, not
+`scripts/cli/memory-maintenance.mjs --drafts --park-open` is a distinct offline opt-in, not
 terminal archival and never admission-time cleanup. Inspect/apply accepts only
 freshly stable, parsed `open` manifests with an empty overlay and no journal
 reference. Ready, conflict, dirty, terminal, referenced and unknown records stay
@@ -1781,7 +1781,7 @@ unavailable. The [R6 contract](letta-parity-r6.md) records prospective active
 preview/apply identity, consent and receipt requirements, not an executable live
 procedure.
 
-A separate `memory-rehearsal.mjs` source operator now provides only a fixed-synthetic
+A separate `scripts/cli/memory-rehearsal.mjs` source operator now provides only a fixed-synthetic
 `preview → apply shadow → status → rollback/quarantine` journey using these owners.
 See the [exact command/target/receipt contract](letta-parity-r6.md#fixed-synthetic-rehearsal-operator).
 It requires a canonical explicit empty `shadow` child of a new dedicated disposable

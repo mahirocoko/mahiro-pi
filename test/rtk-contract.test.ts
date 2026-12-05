@@ -35,8 +35,8 @@ test('retired Saved Models has no executable, manifest, guard ABI, provenance or
     ...files('extensions'),
     'package.json',
     'biome.json',
-    'check-package.mjs',
-    'check-public-sdk.mjs',
+    'scripts/checks/check-package.mjs',
+    'scripts/checks/check-public-sdk.mjs',
     'test/candidate-extensions.json',
   ])
     assert.doesNotMatch(text(file), retired, file)
@@ -185,5 +185,5 @@ test('current context owns real RTK helper semantics and retirement, not the his
   assert.match(rtk, /independent current \*\*recorded\s+allow\*\*/)
   assert.match(rtk, /no automatic retry of the original/)
   assert.doesNotMatch(text('lib/rtk.ts').slice(text('lib/rtk.ts').indexOf('async transform')), /rtkCandidate/)
-  assert.match(text('check-public-sdk.mjs'), /rtk-patch-test\.mjs/)
+  assert.match(text('scripts/checks/check-public-sdk.mjs'), /rtk-patch-test\.mjs/)
 })

@@ -1,4 +1,4 @@
-import { applySetup, inspectSetup, resolveAgentDir, setupSummary } from './lib/setup.ts'
+import { applySetup, inspectSetup, resolveAgentDir, setupSummary } from '../../lib/setup.ts'
 
 const help =
   'Usage: pnpm run setup [--plan | --apply] [--agent-dir /absolute/canonical/path]\nDefault: preview only. Configures only the default skill permission; installs nothing.'
