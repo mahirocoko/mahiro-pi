@@ -6,48 +6,91 @@ import type { ExtensionAPI, ExtensionContext, BeforeAgentStartEvent } from '@ear
 import type { KernelNode, KernelRegistry } from '../lib/kernel/types.ts'
 import { nodes } from '../lib/kernel/registry.mjs'
 import {
-  registerTerraPersistence,
+  isGpt61PlusModel,
+  isPersistenceModelEligible,
+  registerPersistenceAdvisory,
   resolvePersistenceModels,
-  TERRA_PERSISTENCE_GUIDANCE as guidance,
-  TERRA_PERSISTENCE_SECTION as section,
-} from '../lib/terra-persistence.ts'
+  PERSISTENCE_ADVISORY_GUIDANCE as guidance,
+  PERSISTENCE_ADVISORY_SECTION as section,
+} from '../lib/persistence-advisory.ts'
 import { registerSessionTasks } from '../lib/session-work/tasks.ts'
 
 const registry = nodes as KernelRegistry
 
-test('exact-model/run/identity gates strip only the owned section and never start work', async () => {
+test('GPT-6.1+ model/run/identity gates strip only the owned section and never start work', async () => {
   type Handler = (event: any, ctx: ExtensionContext) => unknown
   const handlers = new Map<string, Handler>()
   let disabled = false
   const pi = {
     registerFlag() {},
-    getFlag: () => disabled,
+    getFlag: (name: string) => (name === 'mahiro-persistence-disable' ? disabled : ''),
     on(name: string, handler: Handler) {
       handlers.set(name, handler)
     },
   } as unknown as ExtensionAPI
-  registerTerraPersistence(pi)
+  registerPersistenceAdvisory(pi)
   assert.deepEqual([...handlers.keys()], ['before_agent_start'], 'no continuation or execution hooks')
-  const manager = { getSessionId: () => 'terra-unit' }
+  const manager = { getSessionId: () => 'advisory-unit' }
   let primary = true
-  registry.set('terra-unit', {
+  registry.set('advisory-unit', {
     isPrimarySession: (ctx: ExtensionContext) => primary && ctx.sessionManager === manager,
   } as unknown as KernelNode)
-  const modelIds = new Map([
-    ['terra', 'gpt-6.1-terra'],
-    ['terra-preview', 'gpt-6.1-terra-preview'],
-    ['sol-preview', 'gpt-6.2-sol-preview'],
-    ['astra', 'gpt-6.2-astra'],
+  const modelSpecs = new Map<string, { provider: string; id: string }>([
+    ['terra', { provider: 'openai', id: 'gpt-6.1-terra' }],
+    ['sol-61', { provider: 'openai', id: 'gpt-6.1-sol' }],
+    ['sol', { provider: 'openai', id: 'gpt-6.2-sol' }],
+    ['astra', { provider: 'openai', id: 'gpt-6.2-astra' }],
+    ['terra-preview', { provider: 'openai', id: 'gpt-6.1-terra-preview' }],
+    ['sol-preview', { provider: 'openai', id: 'gpt-6.2-sol-preview' }],
+    ['other-provider', { provider: 'azure', id: 'gpt-6.2-sol' }],
+    ['codex-provider', { provider: 'openai-codex', id: 'gpt-6.2-astra' }],
+    ['gateway-prefixed', { provider: 'openrouter', id: 'openai/gpt-6.2-sol' }],
+    ['bedrock-prefixed', { provider: 'amazon-bedrock', id: 'global.openai.gpt-6.2-astra' }],
+    ['gpt-7', { provider: 'openai', id: 'gpt-7-sol' }],
+    ['repeat', { provider: 'openai', id: 'gpt-6.2-sol' }],
+    ['gpt-6-sol', { provider: 'openai', id: 'gpt-6-sol' }],
+    ['gpt-6-astra', { provider: 'openai', id: 'gpt-6-astra' }],
+    ['gpt-6-luna', { provider: 'openai', id: 'gpt-6-luna' }],
+    ['gpt-6-0', { provider: 'openai', id: 'gpt-6.0-sol' }],
+    ['gpt-5-6', { provider: 'openai', id: 'gpt-5.6-sol' }],
+    ['gpt-oss', { provider: 'groq', id: 'openai/gpt-oss-120b' }],
+    ['non-gpt', { provider: 'anthropic', id: 'claude-opus-5-5' }],
+  ])
+  const positiveVariants = new Set([
+    'terra',
+    'sol-61',
+    'sol',
+    'astra',
+    'terra-preview',
+    'sol-preview',
+    'other-provider',
+    'codex-provider',
+    'gateway-prefixed',
+    'bedrock-prefixed',
+    'gpt-7',
+    'repeat',
   ])
   try {
     for (const variant of [
       'terra',
+      'sol-61',
       'sol',
-      'repeat',
+      'astra',
       'terra-preview',
       'sol-preview',
-      'astra',
       'other-provider',
+      'codex-provider',
+      'gateway-prefixed',
+      'bedrock-prefixed',
+      'gpt-7',
+      'repeat',
+      'gpt-6-sol',
+      'gpt-6-astra',
+      'gpt-6-luna',
+      'gpt-6-0',
+      'gpt-5-6',
+      'gpt-oss',
+      'non-gpt',
       'undefined-model',
       'custom',
       'child',
@@ -80,12 +123,9 @@ test('exact-model/run/identity gates strip only the owned section and never star
         model:
           variant === 'undefined-model'
             ? undefined
-            : {
-                provider: variant === 'other-provider' ? 'azure' : 'openai',
-                id: modelIds.get(variant) ?? 'gpt-6.2-sol',
-              },
+            : (modelSpecs.get(variant) ?? { provider: 'openai', id: 'gpt-6.2-sol' }),
       } as unknown as ExtensionContext
-      if (variant === 'missing-kernel') registry.delete('terra-unit')
+      if (variant === 'missing-kernel') registry.delete('advisory-unit')
       const event = {
         messageType: variant === 'custom' ? 'custom' : 'user',
         prompt: 'Do the authorized work',
@@ -101,14 +141,13 @@ test('exact-model/run/identity gates strip only the owned section and never star
       assert.equal(handlers.get('before_agent_start')!(event, ctx), undefined)
       const expected = structuredClone(before)
       delete expected.sections[section]
-      if (variant === 'terra' || variant === 'sol' || variant === 'repeat')
-        expected.sections[section] = guidance
+      if (positiveVariants.has(variant)) expected.sections[section] = guidance
       assert.deepEqual(options, expected, variant)
       assert.equal(event.prompt, 'Do the authorized work')
       assert.equal(event.images[0].data, 'unchanged')
     }
   } finally {
-    registry.delete('terra-unit')
+    registry.delete('advisory-unit')
   }
 })
 
@@ -120,6 +159,8 @@ test('advisory encodes checkpoint positives and question/stop/approval negatives
     'hypothetical worst case',
     'non-destructive, in-scope inspection or checks',
     'uncertainty alone as a proven blocker',
+    'binding risk boundary',
+    'temporary holds, guards, or scripts you created',
     'Do not infer permission from lack of evidence',
     'bypass a required safety boundary',
     'consequential uncertainty changes the next action',
@@ -127,6 +168,8 @@ test('advisory encodes checkpoint positives and question/stop/approval negatives
     'investigation, implementation and verification',
     'intermediate checkpoint',
     'scan, plan, partial edit or test',
+    'spawning extra rehearsals',
+    'defect report inside an active scope',
     'Questions remain questions',
     'research-only, plan-only, no-edit',
     'human stop/pause',
@@ -159,7 +202,7 @@ test('advisory encodes checkpoint positives and question/stop/approval negatives
     'calls it a sub-feature',
   ])
     assert.ok(guidance.includes(phrase), phrase)
-  assert.ok(guidance.length < 3200)
+  assert.ok(guidance.length < 3800)
 })
 
 test('public SDK/Faux: section survives memory-like replacement then real Todos override; switches and reload are clean', async () => {
@@ -167,7 +210,7 @@ test('public SDK/Faux: section survives memory-like replacement then real Todos 
   const ai = await import('@earendil-works/pi-ai')
   const base = resolve('.agent-state/runtime')
   mkdirSync(base, { recursive: true })
-  const dir = mkdtempSync(join(base, 'terra-persistence-'))
+  const dir = mkdtempSync(join(base, 'persistence-advisory-'))
   const modelRuntime = await sdk.ModelRuntime.create({
     credentials: new ai.InMemoryCredentialStore(),
     modelsPath: null,
@@ -177,7 +220,13 @@ test('public SDK/Faux: section survives memory-like replacement then real Todos 
   // Exact identifiers, deterministic Faux transport only: no live inference/auth/network.
   const faux = ai.fauxProvider({
     provider: 'openai',
-    models: [{ id: 'gpt-6.1-terra' }, { id: 'gpt-6.2-sol' }, { id: 'gpt-6.2-astra' }],
+    models: [
+      { id: 'gpt-6.1-terra' },
+      { id: 'gpt-6.2-sol' },
+      { id: 'gpt-6.2-astra' },
+      { id: 'gpt-6-sol' },
+      { id: 'gpt-5.6-sol' },
+    ],
   })
   modelRuntime.registerNativeProvider(faux.provider)
   const errors: unknown[] = []
@@ -228,9 +277,8 @@ test('public SDK/Faux: section survives memory-like replacement then real Todos 
                   if (registry.get(id)?.generation === generation) registry.delete(id)
                 })
                 const getFlag = pi.getFlag.bind(pi)
-                pi.getFlag = (name) =>
-                  name === 'mahiro-terra-persistence-disable' ? disabled : getFlag(name)
-                registerTerraPersistence(pi)
+                pi.getFlag = (name) => (name === 'mahiro-persistence-disable' ? disabled : getFlag(name))
+                registerPersistenceAdvisory(pi)
               },
               (pi) => {
                 // Same public replacement pattern as upstream maintained-memory owner.
@@ -293,9 +341,13 @@ test('public SDK/Faux: section survives memory-like replacement then real Todos 
     await runtime.session.setModel(faux.getModel('gpt-6.2-sol')!)
     await request('Switch to Sol', true)
     await runtime.session.setModel(faux.getModel('gpt-6.2-astra')!)
-    await request('Astra is not selected for the advisory', false)
-    await runtime.session.setModel(faux.getModel('gpt-6.2-sol')!)
-    await request('Sol again', true)
+    await request('Switch to Astra (GPT-6.1+ eligible)', true)
+    await runtime.session.setModel(faux.getModel('gpt-6-sol')!)
+    await request('GPT-6.0 is excluded by default', false)
+    await runtime.session.setModel(faux.getModel('gpt-5.6-sol')!)
+    await request('GPT-5.6 is excluded by default', false)
+    await runtime.session.setModel(faux.getModel('gpt-6.2-astra')!)
+    await request('Astra again', true)
     disabled = true
     await request('Disabled pilot', false)
     disabled = false
@@ -311,33 +363,62 @@ test('public SDK/Faux: section survives memory-like replacement then real Todos 
   }
 })
 
-test('resolvePersistenceModels supports custom flags/env while preserving default exact matching', () => {
+test('resolvePersistenceModels, isGpt61PlusModel, and overrides handle edge cases cleanly', () => {
+  assert.equal(resolvePersistenceModels(undefined, ''), null)
+  assert.equal(resolvePersistenceModels(false, ''), null)
   assert.deepEqual(
-    [...resolvePersistenceModels(undefined, '')],
-    ['openai/gpt-6.1-terra', 'openai/gpt-6.2-sol'],
-  )
-  assert.deepEqual([...resolvePersistenceModels(false, '')], ['openai/gpt-6.1-terra', 'openai/gpt-6.2-sol'])
-  assert.deepEqual(
-    [...resolvePersistenceModels(' openai/gpt-6.3-terra , gpt-6.2-astra,  ', '')],
+    [...(resolvePersistenceModels(' openai/gpt-6.3-terra , gpt-6.2-astra,  ', '') ?? [])],
     ['openai/gpt-6.3-terra', 'gpt-6.2-astra'],
   )
   assert.deepEqual(
-    [...resolvePersistenceModels('', 'anthropic/claude-opus-5-5, gpt-6.2-sol')],
+    [...(resolvePersistenceModels('', 'anthropic/claude-opus-5-5, gpt-6.2-sol') ?? [])],
     ['anthropic/claude-opus-5-5', 'gpt-6.2-sol'],
   )
 
+  for (const id of [
+    'gpt-6.1-terra',
+    'gpt-6.1-sol',
+    'gpt-6.2-astra',
+    'gpt-6.10-sol',
+    'gpt-7',
+    'gpt-7.0-astra',
+    'openai/gpt-6.2-sol',
+    'global.openai.gpt-6.2-astra',
+  ]) {
+    assert.equal(isGpt61PlusModel({ provider: 'openai', id }), true, id)
+    assert.equal(isPersistenceModelEligible({ provider: 'openai', id }, null), true, id)
+  }
+
+  for (const id of [
+    'gpt-5.6-sol',
+    'gpt-6',
+    'gpt-6-sol',
+    'gpt-6-astra',
+    'gpt-6-luna',
+    'gpt-6.0-sol',
+    'gpt-6.0.1-sol',
+    'openai/gpt-oss-120b',
+    'my-gpt-6.2-wrapper',
+    'claude-opus-5-5',
+  ]) {
+    assert.equal(isGpt61PlusModel({ provider: 'openai', id }), false, id)
+    assert.equal(isPersistenceModelEligible({ provider: 'openai', id }, null), false, id)
+  }
+  assert.equal(isGpt61PlusModel(undefined), false)
+  assert.equal(isPersistenceModelEligible(undefined, new Set(['openai/gpt-6.2-sol'])), false)
+
   const events = new Map<string, ((event: any, ctx: any) => unknown)[]>()
-  let customModels = 'openai/gpt-6.3-terra'
+  let customModels = 'anthropic/claude-opus-5-5'
   const pi = {
     registerFlag() {},
-    getFlag: (name: string) => (name === 'mahiro-terra-persistence-models' ? customModels : false),
+    getFlag: (name: string) => (name === 'mahiro-persistence-models' ? customModels : false),
     on(name: string, fn: any) {
       events.set(name, [...(events.get(name) ?? []), fn])
     },
   } as unknown as ExtensionAPI
-  registerTerraPersistence(pi)
-  const manager = { getSessionId: () => 'terra-custom-unit' }
-  registry.set('terra-custom-unit', {
+  registerPersistenceAdvisory(pi)
+  const manager = { getSessionId: () => 'advisory-custom-unit' }
+  registry.set('advisory-custom-unit', {
     isPrimarySession: (ctx: ExtensionContext) => ctx.sessionManager === manager,
   } as unknown as KernelNode)
   try {
@@ -350,10 +431,10 @@ test('resolvePersistenceModels supports custom flags/env while preserving defaul
         systemPrompt: 'Persona',
         systemPromptOptions: { sections },
       },
-      { sessionManager: manager, model: { provider: 'openai', id: 'gpt-6.3-terra' } },
+      { sessionManager: manager, model: { provider: 'anthropic', id: 'claude-opus-5-5' } },
     )
     assert.equal(sections[section], guidance)
-    customModels = 'gpt-6.2-astra'
+
     run(
       {
         messageType: 'user',
@@ -361,10 +442,33 @@ test('resolvePersistenceModels supports custom flags/env while preserving defaul
         systemPrompt: 'Persona',
         systemPromptOptions: { sections },
       },
-      { sessionManager: manager, model: { provider: 'openai', id: 'gpt-6.3-terra' } },
+      { sessionManager: manager, model: { provider: 'openai', id: 'gpt-6.2-astra' } },
     )
-    assert.equal(sections[section], undefined)
+    assert.equal(sections[section], undefined, 'explicit override narrows away non-listed GPT-6.1+ models')
+
+    customModels = ''
+    run(
+      {
+        messageType: 'user',
+        prompt: 'Work',
+        systemPrompt: 'Persona',
+        systemPromptOptions: { sections },
+      },
+      { sessionManager: manager, model: { provider: 'openai', id: 'gpt-6.2-astra' } },
+    )
+    assert.equal(sections[section], guidance, 'empty override falls back to GPT-6.1+ matching')
+
+    run(
+      {
+        messageType: 'user',
+        prompt: 'Work',
+        systemPrompt: 'Persona',
+        systemPromptOptions: { sections },
+      },
+      { sessionManager: manager, model: { provider: 'openai', id: 'gpt-6-sol' } },
+    )
+    assert.equal(sections[section], undefined, 'default GPT-6.1+ matching excludes gpt-6-sol')
   } finally {
-    registry.delete('terra-custom-unit')
+    registry.delete('advisory-custom-unit')
   }
 })

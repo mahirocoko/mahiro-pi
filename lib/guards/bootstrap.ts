@@ -14,12 +14,12 @@ export default async function bootstrap(pi: ExtensionAPI) {
   }
   // Optional advisory failures must not prevent mandatory kernel activation.
   // Await registration so sections still precede memory/session-step overrides.
-  let terraFailed = false
+  let advisoryFailed = false
   try {
-    const { registerTerraPersistence } = await import('../terra-persistence.ts')
-    registerTerraPersistence(pi)
+    const { registerPersistenceAdvisory } = await import('../persistence-advisory.ts')
+    registerPersistenceAdvisory(pi)
   } catch {
-    terraFailed = true
+    advisoryFailed = true
   }
   if (!activationFailed) {
     try {
@@ -34,11 +34,8 @@ export default async function bootstrap(pi: ExtensionAPI) {
   // Inspect after every session_start handler, including PSS publication. Direct
   // extension entries can load before package extensions regardless of package order.
   pi.on('resources_discover', async (_event, ctx) => {
-    if (terraFailed)
-      ctx.ui.notify(
-        'Terra persistence advisory unavailable; feature kernel and PSS are independent.',
-        'warning',
-      )
+    if (advisoryFailed)
+      ctx.ui.notify('Persistence advisory unavailable; feature kernel and PSS are independent.', 'warning')
     const node = (globalThis as typeof globalThis & { [key]?: KernelRegistry })[key]?.get(
       ctx.sessionManager.getSessionId(),
     )

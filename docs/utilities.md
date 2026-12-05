@@ -2,62 +2,72 @@
 
 [← Documentation](README.md)
 
-## Persistence advisory for Terra and Sol
+## Persistence advisory for GPT-6.1+ models
 
-The existing bootstrap registers one shared persistence advisory only for ordinary
-primary user runs whose selected model is exactly `openai/gpt-6.1-terra` or
-`openai/gpt-6.2-sol`. Other models (including Astra), providers, aliases/preview IDs,
-custom-message runs, child/fork/worker contexts and unavailable kernel identity
-skip it. No model or profile is changed. The existing native boolean flag
-`--mahiro-terra-persistence-disable` disables the advisory for both models.
-Source availability does not activate it in an already-running session.
+The existing bootstrap registers one shared persistence advisory for ordinary
+primary user runs on GPT-6.1+ models (major `> 6`, or major `6` with minor `>= 1`,
+including `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6.2-sol`, `gpt-6.2-astra`,
+preview/fast/healthcare variants, and prefixed gateway forms such as
+`openai/gpt-6.2-sol` or `global.openai.gpt-6.2-astra`). Pre-6.1 GPT models
+(`gpt-5.6-sol`, `gpt-6`, `gpt-6-sol`, `gpt-6-astra`, `gpt-6-luna`, `gpt-6.0-*`),
+`gpt-oss-*`, non-GPT models, custom-message runs, child/fork/worker contexts,
+forced opaque prompts, and unavailable kernel identity skip it. No model or
+profile is changed. The existing native boolean flag
+`--mahiro-persistence-disable` disables the advisory, and
+`--mahiro-persistence-models` (or `MAHIRO_PI_PERSISTENCE_MODELS`) overrides
+default GPT-6.1+ matching with exact comma-separated `provider/model` or `model`
+IDs. Source availability does not activate it in an already-running session until
+reloaded or a new session starts.
 
 The advisory distinguishes intermediate checkpoints from completion, asks for
 already-authorized investigation/implementation/verification rather than repeated
 promises or permission questions. It asks the model to assess actual actions and
 evidence, investigate uncertainty safely within scope rather than invent a blocker
-or approval gate, and preserve questions, plan/research-only requests, explicit
-stops, actual blockers, safety boundaries and required approvals. Uncertainty is
-not permission to bypass a boundary. For a local behavior fix it says to match the
-existing owner's shape: do not add a new invariant, identity gate, or test matrix
-unless a current contract or a failing check requires it. If that new rule would
-block the change or contradict a repository rule, drop that new rule. Use one
-focused check for the behavior that changed. Do not copy a fence into a
-neighboring path, such as a render path, to prove caution. Protected repository
-fences stay in force. Start from the behavior that already works and the real
-case it must support. Drop a new check that rejects a normal lifecycle, such as
-a restored session or a replaced process. A passing fixture that only matches a
-new assumption does not prove that case. Do not repeat whole-collection work on
-every render row, or treat a load check, a unit test, or an expectation as a
-live render. Before handoff, name the visible behavior that is still unverified.
-Do not drop a requested user-facing control because an internal label calls it a
-sub-feature.
-Reporting focuses on the outcome, work done
-and decision-relevant limitations or risks, including partial completion, blockers,
-important boundaries and actual side effects. Unrelated non-actions need not be
-listed unless asked for or needed for understanding. It grants no extra scope,
-Goal, commit, publish, installation or automatic continuation.
-It does not execute tools, inspect responses, enqueue follow-ups or retry runs.
+or approval gate, and treat explicit human risk/tradeoff acceptance (such as
+downtime or skipping further rehearsals) as the binding risk boundary so
+agent-created temporary holds, guards, or scripts are cleared or updated when
+needed rather than blocking execution. Once the cause and authorized action are
+clear, it steers toward direct execution rather than extra rehearsals or
+status-only handoffs, and toward fixing clear, safe, in-scope root causes on
+defect reports inside an active scope without a read-only limit, while preserving
+questions, explicit read-only/plan/no-edit limits, actual blockers, safety
+boundaries, and required approvals. Uncertainty is not permission to bypass a
+boundary. For a local behavior fix it says to match the existing owner's shape:
+do not add a new invariant, identity gate, or test matrix unless a current
+contract or a failing check requires it. If that new rule would block the change
+or contradict a repository rule, drop that new rule. Use one focused check for
+the behavior that changed. Do not copy a fence into a neighboring path, such as a
+render path, to prove caution. Protected repository fences stay in force. Start
+from the behavior that already works and the real case it must support. Drop a new
+check that rejects a normal lifecycle, such as a restored session or a replaced
+process. A passing fixture that only matches a new assumption does not prove that
+case. Do not repeat whole-collection work on every render row, or treat a load
+check, a unit test, or an expectation as a live render. Before handoff, name the
+visible behavior that is still unverified. Do not drop a requested user-facing
+control because an internal label calls it a sub-feature. Reporting focuses on the
+outcome, work done and decision-relevant limitations or risks, including partial
+completion, blockers, important boundaries and actual side effects. Unrelated
+non-actions need not be listed unless asked for or needed for understanding. It
+grants no extra scope, Goal, commit, publish, installation or automatic
+continuation. It does not execute tools, inspect responses, enqueue follow-ups or
+retry runs.
 
-Owner: `lib/terra-persistence.ts`, registered by the existing
+Owner: `lib/persistence-advisory.ts`, registered by the existing
 `lib/guards/bootstrap.ts` entry without changing manifest order. It mutates only
-`systemPromptOptions.sections.mahiro_terra_persistence` through the public
+`systemPromptOptions.sections.mahiro_persistence_advisory` through the public
 `before_agent_start` hook. It runs before maintained-memory and session-step
 prompt replacements so their normal primary composition retains the rendered
 section. An already-forced opaque prompt is deliberately not rewritten; a later
 owner that discards the full prompt can omit the advisory. Model selection is
 checked afresh at each run start, not on a mid-run physical/virtual route change.
 
-Focused public SDK/Faux fixtures cover exact model switches, disable/reload,
-section preservation, a memory-style prompt replacement followed by the real
-session-step owner, and no forced continuation after a partial response. Memory
-composition here is a fixture of its public hook pattern, not live private-memory
-or provider acceptance. Prompt text assertions for scan/partial-edit/test and
-question/stop/blocker/approval and uncertainty cases do not prove either model
-follows them. A small live Terra baseline/pilot comparison with synthetic primary
-identity observed both variants complete and respect the tested boundaries; it did
-not establish an advantage. Sol has only been checked with Faux. No
-follow-up reduction, latency/cost benefit or behavioral resolution is claimed.
+Focused public SDK/Faux fixtures verify default GPT-6.1+ matching and exclusions,
+model switches, explicit overrides, disable/reload, section preservation, a
+memory-style prompt replacement followed by the real session-step owner, and no
+forced continuation after a partial response. Memory composition here is a fixture
+of its public hook pattern, not live private-memory or provider acceptance. Prompt
+wording assertions do not prove live model compliance, and no follow-up reduction,
+latency/cost benefit, or behavioral resolution is claimed.
 
 ## Realign
 
