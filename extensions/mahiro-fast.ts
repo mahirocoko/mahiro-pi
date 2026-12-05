@@ -1,4 +1,6 @@
 import type { ExtensionAPI, ExtensionContext, InputEventResult } from '@earendil-works/pi-coding-agent'
+import { fastChecksParameters, runFastChecks } from '../lib/fast/checks.ts'
+import { fastApplyEditsParameters, runFastApplyEdits } from '../lib/fast/edits.ts'
 import {
   FastTurnApprovals,
   loadPermissionsAccessor,
@@ -105,7 +107,7 @@ function formatStatusReport(pi: ExtensionAPI, ctx: ExtensionContext, state: Fast
   const lines = [
     `mahiro-fast: snapshot=${enabled ? 'on' : 'off'} (${source})`,
     `cached_snapshot: ${state.cachedSnapshot !== undefined ? `${snapshotBytes} B` : 'none'}`,
-    'tools: mh_fast_outline, mh_fast_slices (inline cap 8800 B UTF-8)',
+    'tools: mh_fast_outline, mh_fast_slices, mh_fast_apply_edits, mh_fast_run_checks (inline cap 8800 B UTF-8)',
     `cwd: ${ctx.cwd}`,
   ]
   return lines.join('\n')
@@ -296,7 +298,7 @@ function parseFastRpcCommand(text: string): string | null {
 /**
  * Registers the opt-in `mahiro-fast` Pi extension:
  * - SessionStart compact workspace snapshot (immutable across turns for prompt-cache friendliness)
- * - Read-only `mh_fast_outline` and `mh_fast_slices` tools gated by PSS + secret-path checks
+ * - `mh_fast_outline`, `mh_fast_slices`, `mh_fast_apply_edits`, and `mh_fast_run_checks` gated by PSS + secret-path guards
  * - `/mh-fast` runtime toggle, status, refresh, and snapshot inspection command
  */
 export function registerFast(pi: ExtensionAPI): void {
@@ -475,6 +477,94 @@ export function registerFast(pi: ExtensionAPI): void {
           truncated: result.truncated,
           spillPath: result.spillPath,
           filesRead: result.filesRead,
+        },
+      }
+    },
+  })
+
+  pi.registerTool({
+    name: 'mh_fast_apply_edits',
+    label: 'Fast Apply Edits',
+    description:
+      'Apply up to 24 atomic exact search-and-replace edits across one or more workspace files with whole-batch preflight, TOCTOU stat checks, and automatic rollback on failure. Supports dryRun and respects Pi permissions, secret paths, symlinks, and .git internals.',
+    parameters: fastApplyEditsParameters,
+    executionMode: 'sequential',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+      if (signal?.aborted) {
+        throw new Error('Aborted')
+      }
+      const result = await runFastApplyEdits(params, {
+        cwd: ctx.cwd,
+        sessionId: getSessionId(ctx),
+        approvals: state.approvals,
+        signal,
+      })
+      if (signal?.aborted) {
+        throw new Error('Aborted')
+      }
+      return {
+        content: [{ type: 'text', text: result.text }],
+        details: {
+          bytes: result.bytes,
+          fullBytes: result.fullBytes,
+          truncated: result.truncated,
+          spillPath: result.spillPath,
+          dryRun: result.dryRun,
+          filesModified: result.filesModified,
+          editsApplied: result.editsApplied,
+          totalReplacements: result.totalReplacements,
+        },
+      }
+    },
+  })
+
+  pi.registerTool({
+    name: 'mh_fast_run_checks',
+    label: 'Fast Run Checks',
+    description:
+      'Run up to 12 direct commands concurrently without shell interpolation (shell: false), with POSIX process-group cleanup, priority-aware Head-Tail output folding within an 8,800-byte inline budget (overflow spills cleanly), and strict per-command PSS + secret-path + external_directory enforcement.',
+    parameters: fastChecksParameters,
+    executionMode: 'sequential',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+      if (signal?.aborted) {
+        throw new Error('Aborted')
+      }
+      const result = await runFastChecks(params, {
+        cwd: ctx.cwd,
+        sessionId: getSessionId(ctx),
+        approvals: state.approvals,
+        signal,
+      })
+      if (signal?.aborted) {
+        throw new Error('Aborted')
+      }
+      return {
+        content: [{ type: 'text', text: result.text }],
+        details: {
+          bytes: result.bytes,
+          fullBytes: result.fullBytes,
+          truncated: result.truncated,
+          spillPath: result.spillPath,
+          total: result.total,
+          passed: result.passed,
+          failed: result.failed,
+          timedOut: result.timedOut,
+          errored: result.errored,
+          skipped: result.skipped,
+          aborted: result.aborted,
+          allPassed: result.allPassed,
         },
       }
     },

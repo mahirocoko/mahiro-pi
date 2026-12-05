@@ -97,6 +97,145 @@ export function truncateUtf8WithNotice(text: string, maxBytes: number, notice = 
   return `${head}${notice}`
 }
 
+export interface IFoldedHeadTailResult {
+  text: string
+  bytes: number
+  folded: boolean
+  omittedBytes: number
+  omittedLines: number
+}
+
+function countLines(text: string): number {
+  if (text.length === 0) {
+    return 0
+  }
+  return text.split('\n').length
+}
+
+/**
+ * Preserve both the head and tail of oversized output (e.g. command logs and stack traces)
+ * within maxBytes UTF-8 bytes without splitting surrogate pairs.
+ */
+export function foldHeadTailUtf8(
+  text: string,
+  maxBytes: number,
+  options?: { headRatio?: number; label?: string },
+): IFoldedHeadTailResult {
+  const fullBytes = utf8ByteLength(text)
+  if (maxBytes <= 0) {
+    return {
+      text: '',
+      bytes: 0,
+      folded: text.length > 0,
+      omittedBytes: fullBytes,
+      omittedLines: countLines(text),
+    }
+  }
+  if (fullBytes <= maxBytes) {
+    return {
+      text,
+      bytes: fullBytes,
+      folded: false,
+      omittedBytes: 0,
+      omittedLines: 0,
+    }
+  }
+
+  const rawRatio = options?.headRatio ?? 0.3
+  const headRatio = Number.isFinite(rawRatio) ? Math.min(0.7, Math.max(0.1, rawRatio)) : 0.3
+  const labelSuffix = options?.label ? `; ${options.label}` : ''
+  const makeMarker = (omittedBytes: number, omittedLines: number): string =>
+    `\n... [folded ${omittedBytes} B / ${omittedLines} lines${labelSuffix}] ...\n`
+
+  const maxMarkerBytes = utf8ByteLength(makeMarker(fullBytes, countLines(text)))
+  const contentBudget = maxBytes - maxMarkerBytes
+
+  if (maxBytes <= 64 || contentBudget < 16) {
+    const compactNotice = '... [folded]\n'
+    const noticeBytes = utf8ByteLength(compactNotice)
+    if (maxBytes <= noticeBytes) {
+      const out = sliceUtf8BytesTail(text, maxBytes)
+      const omitted = text.slice(0, text.length - out.length)
+      return {
+        text: out,
+        bytes: utf8ByteLength(out),
+        folded: true,
+        omittedBytes: utf8ByteLength(omitted),
+        omittedLines: countLines(omitted),
+      }
+    }
+    const tail = sliceUtf8BytesTail(text, maxBytes - noticeBytes)
+    const out = `${compactNotice}${tail}`
+    const omitted = text.slice(0, text.length - tail.length)
+    return {
+      text: out,
+      bytes: utf8ByteLength(out),
+      folded: true,
+      omittedBytes: utf8ByteLength(omitted),
+      omittedLines: countLines(omitted),
+    }
+  }
+
+  const headBudget = Math.floor(contentBudget * headRatio)
+  const tailBudget = contentBudget - headBudget
+
+  let head = sliceUtf8Bytes(text, headBudget)
+  const lastNewline = head.lastIndexOf('\n')
+  if (lastNewline > 0 && lastNewline >= head.length * 0.5) {
+    head = head.slice(0, lastNewline)
+  }
+
+  const remainingText = text.slice(head.length)
+  let tail = sliceUtf8BytesTail(remainingText, tailBudget)
+  const firstNewline = tail.indexOf('\n')
+  if (firstNewline >= 0 && firstNewline <= tail.length * 0.5 && firstNewline + 1 < tail.length) {
+    tail = tail.slice(firstNewline + 1)
+  }
+
+  const computeFolded = () => {
+    const omitted = text.slice(head.length, text.length - tail.length)
+    const omittedBytes = utf8ByteLength(omitted)
+    const omittedLines = countLines(omitted)
+    const marker = makeMarker(omittedBytes, omittedLines)
+    return {
+      omittedBytes,
+      omittedLines,
+      marker,
+      combined: `${head}${marker}${tail}`,
+    }
+  }
+
+  let state = computeFolded()
+  for (let pass = 0; pass < 4 && utf8ByteLength(state.combined) > maxBytes; pass += 1) {
+    const excess = utf8ByteLength(state.combined) - maxBytes
+    const headBytes = utf8ByteLength(head)
+    const tailBytes = utf8ByteLength(tail)
+    if (headBytes >= excess && headBytes > 0) {
+      head = sliceUtf8Bytes(head, Math.max(0, headBytes - excess))
+    } else if (tailBytes > 0) {
+      tail = sliceUtf8BytesTail(tail, Math.max(0, tailBytes - excess))
+    } else {
+      break
+    }
+    state = computeFolded()
+  }
+
+  let finalText = state.combined
+  let finalBytes = utf8ByteLength(finalText)
+  if (finalBytes > maxBytes) {
+    finalText = sliceUtf8BytesTail(finalText, maxBytes)
+    finalBytes = utf8ByteLength(finalText)
+  }
+
+  return {
+    text: finalText,
+    bytes: finalBytes,
+    folded: true,
+    omittedBytes: state.omittedBytes,
+    omittedLines: state.omittedLines,
+  }
+}
+
 /**
  * Allocate integer byte budgets across entries via progressive water-filling.
  * Entries smaller than the fair water level receive their full size first; leftover bytes

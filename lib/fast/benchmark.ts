@@ -15,10 +15,17 @@ export const DEFAULT_RECENT_LIMIT = 30
 const MAX_PLAUSIBLE_GAP_MS = 10 * 60 * 1000
 
 const READ_EXPLORE_TOOLS = new Set(['read', 'grep', 'find', 'ls', 'mh_fast_outline', 'mh_fast_slices'])
-const EDIT_WRITE_TOOLS = new Set(['edit', 'write'])
-const FAST_TOOL_NAMES = new Set(['mh_fast_outline', 'mh_fast_slices'])
+const EDIT_WRITE_TOOLS = new Set(['edit', 'write', 'mh_fast_apply_edits'])
+const BASH_CHECK_TOOLS = new Set(['bash', 'mh_fast_run_checks'])
+const FAST_TOOL_NAMES = new Set([
+  'mh_fast_outline',
+  'mh_fast_slices',
+  'mh_fast_apply_edits',
+  'mh_fast_run_checks',
+])
 const SNAPSHOT_MARKER = '[mahiro-fast snapshot]'
-const CODEMODE_TOOL_PATTERN = /\b(read|bash|mcp|grep|ls|find|edit|write|mh_fast_outline|mh_fast_slices)\s*\(/g
+const CODEMODE_TOOL_PATTERN =
+  /\b(read|bash|mcp|grep|ls|find|edit|write|mh_fast_outline|mh_fast_slices|mh_fast_apply_edits|mh_fast_run_checks)\s*\(/g
 
 export type SessionKind = 'main' | 'subagent'
 export type SessionCohort = 'baseline' | 'fast_enabled'
@@ -574,7 +581,12 @@ async function parseSessionFile(candidate: ISessionCandidate): Promise<IParsedSe
           if (name === 'codemode') {
             codemodeCalls += 1
             const parsed = extractCodemodeOps(rec.arguments)
-            for (const op of parsed.ops) incrementCounter(codemodeOps, op)
+            for (const op of parsed.ops) {
+              incrementCounter(codemodeOps, op)
+              if (FAST_TOOL_NAMES.has(op)) {
+                incrementCounter(fastToolCalls, op)
+              }
+            }
             if (parsed.usedFastTool) usedFast = true
           }
           if (assistantTurns <= 3) {
@@ -592,7 +604,7 @@ async function parseSessionFile(candidate: ISessionCandidate): Promise<IParsedSe
 
           const allRead = callNames.every((name) => READ_EXPLORE_TOOLS.has(name))
           const allEdit = callNames.every((name) => EDIT_WRITE_TOOLS.has(name))
-          const allBash = callNames.every((name) => name === 'bash')
+          const allBash = callNames.every((name) => BASH_CHECK_TOOLS.has(name))
 
           flushStreaks(allRead, allEdit, allBash)
           if (allRead) activeReadStreak += 1

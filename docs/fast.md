@@ -14,13 +14,16 @@ pi -e ./extensions/mahiro-fast.ts
 ```
 
 Optional PSS rules in `extensions/pi-permission-system/config.json` can explicitly permit the
-read-only fast tools under ordinary public PSS policy:
+fast tools under ordinary public PSS policy (note that `mh_fast_run_checks` additionally requires
+exact PSS `bash` `allow` rules per command):
 
 ```json
 {
   "permission": {
     "mh_fast_outline": "allow",
-    "mh_fast_slices": "allow"
+    "mh_fast_slices": "allow",
+    "mh_fast_apply_edits": "allow",
+    "mh_fast_run_checks": "allow"
   }
 }
 ```
@@ -53,30 +56,57 @@ read-only fast tools under ordinary public PSS policy:
      `MAHIRO_PI_FAST_CACHE_DIR` (absolute path; relative values fall back to the default
      agent cache directory).
 
-3. **`/mh-fast` control command (interactive and RPC)**
-   - `/mh-fast status` — report snapshot enablement, cached byte count, and active cwd.
+3. **`mh_fast_apply_edits` (multi-file atomic search-and-replace editor)**
+   - Sequential (`executionMode: 'sequential'`) multi-file exact literal replacement across up to
+     `24` edits (`dryRun` supported), strictly returning `8,800 B` UTF-8 inline summaries with
+     private spill overflow on large diffs.
+   - Whole-batch preflight validates path containment, secret paths, symlinks (`lstatSync` +
+     `O_NOFOLLOW`), `.git/` internals, and PSS permissions (`path_read`, `path_write`, `read`,
+     `edit`, `write`) before modifying any file.
+   - Commits staged files via same-directory atomic temp files + `renameSync` while re-verifying
+     `stat` fingerprints (`dev`, `ino`, `size`, `mtimeNs`) against TOCTOU concurrent edits, and
+     automatically restores all touched files on mid-batch failure.
+
+4. **`mh_fast_run_checks` (concurrent `shell: false` check runner)**
+   - Runs up to `12` direct commands (`string` or `{ name, command, cwd, timeoutMs }`) with
+     bounded concurrency (`1..6`, default `4`), `failFast`, per-check timeout (default `60s`, max
+     `300s`), and POSIX `-pid` process-group termination + `1.5s` `SIGKILL` grace cleanup.
+   - Tokenizes commands safely without invoking a shell (`shell: false`), blocking metacharacters,
+     wrappers (`sh`, `bash`, `env`, `sudo`, etc.), glob/tilde expansion, and escaping `..` path traversal.
+   - Folds noisy output via priority-aware UTF-8 Head-Tail folding (preserving failing/timed-out
+     checks first) within the `8,800 B` UTF-8 inline cap and spills full logs privately (`0o600`
+     under `0o700` state directory).
+
+5. **`/mh-fast` control command (interactive and RPC)**
+   - `/mh-fast status` — report snapshot enablement, cached byte count, registered tools, and active cwd.
    - `/mh-fast on` / `/mh-fast off` — toggle snapshot injection for the current session.
    - `/mh-fast refresh` — rebuild and re-cache the snapshot explicitly.
    - `/mh-fast snapshot` — preview the current workspace snapshot without forcing injection.
+   - On RPC hosts (`ctx.mode === 'rpc'`), registered `input` listener handles `/mh-fast ...` directly.
 
 ## Permission and secret guarantees
 
 - `@gotgenes/pi-permission-system` (`PSS`) remains the sole policy owner; every invocation
   requires active PSS readiness and tool/path authorization, including calls nested inside
   `codemode` or child turns.
-- Whole-batch preflight checks all requested paths against PSS (`path_read`, `read`, and
-  ancestor directory patterns) and [`lib/guards/secret-paths.mjs`](../lib/guards/secret-paths.mjs)
-  (`isSecretPath`) before reading any file bytes.
-- File reads resolve symlinks strictly within `cwd`, open descriptors with `O_NOFOLLOW`, reject
-  binary/NUL/UTF-16 content and oversized files, and never count forwarded permission prompts as
-  local turn approvals (`FastTurnApprovals` resets on `turn_end`).
+- Whole-batch preflight checks all requested paths against PSS (`path_read` / `path_write`,
+  explicit `read` / `edit` / `write`, and ancestor directory patterns) and
+  [`lib/guards/secret-paths.mjs`](../lib/guards/secret-paths.mjs) (`isSecretPath`) plus `.git/`
+  internals before reading or modifying any file bytes.
+- File reads and edits reject symlinks anywhere inside `cwd`, open descriptors with `O_NOFOLLOW`,
+  reject binary/NUL/UTF-16 content and oversized files, and never count forwarded permission
+  prompts as local turn approvals (`FastTurnApprovals` resets on `turn_end`).
+- `mh_fast_run_checks` enforces strict fail-closed per-command PSS `bash` `allow` rules with
+  `external_directory` / path-operand checks and intentionally never bypasses `ask` or `deny` via
+  turn approval caching.
 - Snapshot scanning filters `.env`/secret/outside-workspace entries before emitting file lists
   and increments its `+N more` counter only for permitted visible files.
 
 ## Offline session benchmark
 
-Analyze local Pi JSONL session logs (read-only) to measure `codemode` bloat, consecutive
-read/explore streaks, and cold-start orientation overhead:
+Analyze local Pi JSONL session logs (read-only) to measure `codemode` bloat (including nested
+`mh_fast_*` calls inside `codemode`), consecutive read/explore/edit/bash streaks, and cold-start
+orientation overhead:
 
 ```bash
 node lib/fast/benchmark.mjs --help

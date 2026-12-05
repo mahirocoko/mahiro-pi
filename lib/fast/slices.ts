@@ -14,8 +14,7 @@ import {
 import { extractFileOutline, packOutlineToBudget } from './outline.ts'
 import type { IFastApprovalLedger, IVerifiedReadPath, IVerifiedTextFile } from './security.ts'
 import { assertFastReadPathAllowed, assertFastToolAuthorized, readVerifiedTextFile } from './security.ts'
-import type { ISpillOptions } from './spill.ts'
-import { writeSpillFile } from './spill.ts'
+import { finalizeWithOptionalSpill } from './spill.ts'
 
 const MAX_DEFAULT_SLICE_LINES = 200
 const READ_CONCURRENCY = 6
@@ -162,68 +161,6 @@ async function mapBounded<T, R>(
   })
   await Promise.all(runners)
   return results
-}
-
-function finalizeWithOptionalSpill(
-  fullText: string,
-  fitInline: (budgetBytes: number) => { text: string },
-  maxBytes: number,
-  spillPrefix: string,
-  options: IFastToolRunOptions,
-): { text: string; bytes: number; fullBytes: number; truncated: boolean; spillPath: string | undefined } {
-  const fullBytes = utf8ByteLength(fullText)
-  if (fullBytes <= maxBytes) {
-    return {
-      text: fullText,
-      bytes: fullBytes,
-      fullBytes,
-      truncated: false,
-      spillPath: undefined,
-    }
-  }
-
-  let spillPath: string | undefined
-  if (options.allowSpill !== false) {
-    const spillOpts: ISpillOptions = {
-      spillDir: options.spillDir,
-      env: options.env,
-    }
-    spillPath = writeSpillFile(fullText, spillPrefix, spillOpts)?.path
-  }
-
-  const footer = spillPath
-    ? `\n\n[overflow: ${fullBytes} B > ${maxBytes} B inline cap; full spill: ${spillPath}]`
-    : `\n\n[overflow: ${fullBytes} B > ${maxBytes} B inline cap; truncated inline]`
-  const footerBytes = utf8ByteLength(footer)
-  if (footerBytes >= maxBytes) {
-    const clamped = sliceUtf8Bytes(footer.trimStart(), maxBytes)
-    return {
-      text: clamped,
-      bytes: utf8ByteLength(clamped),
-      fullBytes,
-      truncated: true,
-      spillPath,
-    }
-  }
-
-  const inlineBudget = maxBytes - footerBytes
-  const inlineText = fitInline(inlineBudget).text
-  let combined = `${inlineText}${footer}`
-  if (utf8ByteLength(combined) > maxBytes) {
-    const allowedInline = Math.max(0, maxBytes - footerBytes)
-    combined = `${sliceUtf8Bytes(inlineText, allowedInline)}${footer}`
-    if (utf8ByteLength(combined) > maxBytes) {
-      combined = sliceUtf8Bytes(combined, maxBytes)
-    }
-  }
-
-  return {
-    text: combined,
-    bytes: utf8ByteLength(combined),
-    fullBytes,
-    truncated: true,
-    spillPath,
-  }
 }
 
 async function readDistinctVerifiedFiles(

@@ -690,4 +690,170 @@ describe('extensions/mahiro-fast SDK integration', () => {
     )
     assert.match(notices.at(-1) ?? '', /snapshot=/)
   })
+
+  it('exercises Phase 2 mh_fast_apply_edits and mh_fast_run_checks direct, codemode, and fail-closed PSS enforcement', async () => {
+    await withSdkFixture({}, async (h) => {
+      const { spawnSync } = await import('node:child_process')
+      const { readFileSync } = await import('node:fs')
+      const { join } = await import('node:path')
+
+      const gitInit = spawnSync('git', ['init', '-q'], { cwd: h.cwd, encoding: 'utf8', timeout: 15_000 })
+      assert.equal(gitInit.status, 0, gitInit.stderr)
+
+      h.setPermission({
+        '*': 'deny',
+        read: 'allow',
+        codemode: 'allow',
+        mh_fast_outline: 'allow',
+        mh_fast_slices: 'allow',
+        mh_fast_apply_edits: 'allow',
+        mh_fast_run_checks: 'allow',
+        path_read: 'allow',
+        path_write: 'allow',
+        bash: { 'node *': 'allow' },
+      })
+
+      await h.session.prompt('/mh-fast status')
+      const statusNotice = h.notices.at(-1) ?? ''
+      assert.match(statusNotice, /mh_fast_outline/)
+      assert.match(statusNotice, /mh_fast_slices/)
+      assert.match(statusNotice, /mh_fast_apply_edits/)
+      assert.match(statusNotice, /mh_fast_run_checks/)
+
+      const samplePath = join(h.cwd, 'src', 'sample.ts')
+      const originalSample = readFileSync(samplePath, 'utf8')
+      const firstLine = originalSample.split('\n')[0] ?? originalSample
+
+      let captureMessages: sdk.AgentSession['messages'] = []
+      h.faux.setResponses([
+        ai.fauxAssistantMessage(
+          [
+            ai.fauxToolCall('mh_fast_apply_edits', {
+              edits: [
+                {
+                  path: 'src/sample.ts',
+                  oldText: firstLine,
+                  newText: `${firstLine} // phase2-direct`,
+                },
+              ],
+            }),
+            ai.fauxToolCall('mh_fast_apply_edits', {
+              edits: [{ path: '.env', oldText: 'SECRET_TOKEN', newText: 'HACK' }],
+            }),
+            ai.fauxToolCall('mh_fast_apply_edits', {
+              edits: [{ path: '.git/config', oldText: '[core]', newText: '[evil]' }],
+            }),
+            ai.fauxToolCall('mh_fast_apply_edits', {
+              edits: [{ path: 'src/link-outside.ts', oldText: 'OUTSIDE_SECRET', newText: 'HACK' }],
+            }),
+            ai.fauxToolCall('mh_fast_run_checks', {
+              checks: [{ name: 'node-ok', command: 'node -e \'console.log("phase2-ok")\'' }],
+            }),
+            ai.fauxToolCall('mh_fast_run_checks', {
+              checks: [{ name: 'bad-chain', command: 'node -v && echo injected' }],
+            }),
+          ],
+          { stopReason: 'toolUse' },
+        ),
+        (ctx) => {
+          captureMessages = ctx.messages
+          return ai.fauxAssistantMessage(
+            [
+              ai.fauxToolCall('codemode', {
+                code: [
+                  'const editRes = await tools.mh_fast_apply_edits({',
+                  '  edits: [{ path: "src/sample.ts", oldText: "// phase2-direct", newText: "// phase2-codemode" }],',
+                  '});',
+                  'const checkRes = await tools.mh_fast_run_checks({',
+                  '  checks: [{ name: "cm-node", command: "node -e \'console.log(\\"cm-phase2-ok\\")\'" }],',
+                  '});',
+                  'text((typeof editRes === "string" ? editRes : JSON.stringify(editRes)) + "\\n" + (typeof checkRes === "string" ? checkRes : JSON.stringify(checkRes)));',
+                ].join('\n'),
+              }),
+            ],
+            { stopReason: 'toolUse' },
+          )
+        },
+        (ctx) => {
+          captureMessages = ctx.messages
+          return ai.fauxAssistantMessage('Phase 2 direct and codemode complete.')
+        },
+      ])
+
+      await h.session.prompt('Run phase 2 direct and codemode tools')
+
+      const toolResults = captureMessages.filter((m) => m.role === 'toolResult')
+      const updatedSample = readFileSync(samplePath, 'utf8')
+      assert.match(updatedSample, /\/\/ phase2-codemode/)
+
+      const joinedErrors = toolResults
+        .filter((m) => m.isError)
+        .map((m) => JSON.stringify(m.content))
+        .join('\n')
+      assert.match(joinedErrors, /Blocked secret path/)
+      assert.match(joinedErrors, /Blocked protected \.git path/)
+      assert.match(joinedErrors, /Refusing to edit symlink/)
+      assert.match(joinedErrors, /shell metacharacter|Refusing/i)
+
+      const codemodeOut = toolResults.at(-1)
+      assert.ok(codemodeOut && !codemodeOut.isError)
+      assert.match(JSON.stringify(codemodeOut.content), /cm-phase2-ok/)
+
+      h.setPermission({
+        '*': 'deny',
+        read: 'allow',
+        codemode: 'allow',
+        mh_fast_apply_edits: 'deny',
+        mh_fast_run_checks: 'allow',
+        path_read: 'allow',
+        path_write: 'allow',
+        bash: { '*': 'ask' },
+      })
+
+      h.queueSelect('Yes')
+      h.emitDecision({
+        surface: 'bash',
+        value: 'node -e \'console.log("should-not-run")\'',
+        result: 'allow',
+      })
+
+      let blockedMessages: sdk.AgentSession['messages'] = []
+      h.faux.setResponses([
+        ai.fauxAssistantMessage(
+          [
+            ai.fauxToolCall('mh_fast_apply_edits', {
+              edits: [
+                {
+                  path: 'src/sample.ts',
+                  oldText: '// phase2-codemode',
+                  newText: '// should-never-apply',
+                },
+              ],
+            }),
+            ai.fauxToolCall('mh_fast_run_checks', {
+              checks: [{ name: 'bash-ask', command: 'node -e \'console.log("should-not-run")\'' }],
+            }),
+          ],
+          { stopReason: 'toolUse' },
+        ),
+        (ctx) => {
+          blockedMessages = ctx.messages
+          return ai.fauxAssistantMessage('Blocked as expected.')
+        },
+      ])
+
+      await h.session.prompt('Verify fail-closed Phase 2 permissions')
+
+      const sampleAfterDeny = readFileSync(samplePath, 'utf8')
+      assert.equal(sampleAfterDeny.includes('should-never-apply'), false)
+
+      const blockedErrors = blockedMessages.filter((m) => m.role === 'toolResult').slice(-2)
+      assert.equal(blockedErrors.length, 2)
+      assert.equal(blockedErrors[0]?.isError, true)
+      assert.equal(blockedErrors[1]?.isError, true)
+      const blockedText = blockedErrors.map((m) => JSON.stringify(m.content)).join('\n')
+      assert.match(blockedText, /Tool mh_fast_apply_edits not found|denied by PSS permission policy/)
+      assert.match(blockedText, /PSS bash ask/)
+    })
+  })
 })

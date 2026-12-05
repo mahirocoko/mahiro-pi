@@ -203,3 +203,80 @@ export function writeSpillFile(
     }
   }
 }
+
+export interface ISpillFinalizeOptions {
+  spillDir?: string
+  allowSpill?: boolean
+  env?: NodeJS.ProcessEnv
+}
+
+export interface ISpillFinalizedResult {
+  text: string
+  bytes: number
+  fullBytes: number
+  truncated: boolean
+  spillPath: string | undefined
+}
+
+/** Enforce maxBytes UTF-8 inline cap and spill full output into private 0600 storage when truncated. */
+export function finalizeWithOptionalSpill(
+  fullText: string,
+  fitInline: (budgetBytes: number) => { text: string },
+  maxBytes: number,
+  spillPrefix: string,
+  options: ISpillFinalizeOptions = {},
+): ISpillFinalizedResult {
+  const fullBytes = utf8ByteLength(fullText)
+  if (fullBytes <= maxBytes) {
+    return {
+      text: fullText,
+      bytes: fullBytes,
+      fullBytes,
+      truncated: false,
+      spillPath: undefined,
+    }
+  }
+
+  let spillPath: string | undefined
+  if (options.allowSpill !== false) {
+    const spillOpts: ISpillOptions = {
+      spillDir: options.spillDir,
+      env: options.env,
+    }
+    spillPath = writeSpillFile(fullText, spillPrefix, spillOpts)?.path
+  }
+
+  const footer = spillPath
+    ? `\n\n[overflow: ${fullBytes} B > ${maxBytes} B inline cap; full spill: ${spillPath}]`
+    : `\n\n[overflow: ${fullBytes} B > ${maxBytes} B inline cap; truncated inline]`
+  const footerBytes = utf8ByteLength(footer)
+  if (footerBytes >= maxBytes) {
+    const clamped = sliceUtf8Bytes(footer.trimStart(), maxBytes)
+    return {
+      text: clamped,
+      bytes: utf8ByteLength(clamped),
+      fullBytes,
+      truncated: true,
+      spillPath,
+    }
+  }
+
+  const inlineBudget = maxBytes - footerBytes
+  const inlineText = fitInline(inlineBudget).text
+  let combined = `${inlineText}${footer}`
+  if (utf8ByteLength(combined) > maxBytes) {
+    const allowedInline = Math.max(0, maxBytes - footerBytes)
+    combined = `${sliceUtf8Bytes(inlineText, allowedInline)}${footer}`
+    if (utf8ByteLength(combined) > maxBytes) {
+      combined = sliceUtf8Bytes(combined, maxBytes)
+    }
+  }
+
+  return {
+    text: combined,
+    bytes: utf8ByteLength(combined),
+    fullBytes,
+    truncated: true,
+    spillPath,
+  }
+}
