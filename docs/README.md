@@ -18,7 +18,7 @@
   supported cached quota boundaries and completion voice.
 - [RTK](rtk.md) — off/on native execution, usage dashboard, explicit previews and permission boundaries.
 - [Trim-2 log previews](trim.md) — optional local Bash log previews and exact original recovery in Pi and T3 Code.
-- [Fast exploration and snapshot](fast.md) — opt-in immutable `SessionStart` workspace snapshot, bounded `mh_fast_outline`/`mh_fast_slices`, PSS/secret guards and offline JSONL benchmark.
+- [Fast exploration and edits](fast.md) — opt-in immutable `SessionStart` workspace snapshot, bounded `mh_fast_outline`, `mh_fast_slices`, `mh_fast_apply_edits` and `mh_fast_run_checks` tools under PSS/secret guards and offline JSONL benchmark.
 - [Memory and historical recall](agent-memory.md) — live ABI1/ABI2 maintained knowledge, discovery,
   editable starter, ordinary engine, readiness/policy limits, scoped writing,
   conflict recovery, bounded ABI2 metadata diagnostics/HTML handoff and separate quotation controls. The
@@ -48,6 +48,7 @@
 
 - [Development and release](development.md) — scoped fast/focused checks, explicit heavy release tiers,
   disposable fixture ownership, whole-state budget and source artifacts.
+- [v0.22.0 source release record](releases/0.22.0.md) — opt-in `mahiro-fast` accelerator and check runner, GPT-6.1+ persistence advisory, skill-learning signal filtering and repo script/module cleanup.
 - [v0.21.1 source release record](releases/0.21.1.md) — show plain-text mahiro-skills status badges across both Pi TUI footer and T3 Code RPC, including 0-skill enabled repos.
 - [v0.21.0 source release record](releases/0.21.0.md) — plain-text RPC status labels on T3 Code, multi-skill worktree-aware skill learning, turn signals, load telemetry and profile-wide defaults.
 - [v0.20.0 source release record](releases/0.20.0.md) — PSS 46.1.1 and subagents 26.0.2 patches, profile-wide /mh-yolo and policy status badge, batched memory reads, cross-project episode backlog drain and hardened ABI2 recovery.

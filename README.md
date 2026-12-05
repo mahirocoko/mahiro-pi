@@ -7,7 +7,7 @@ terminal presentation, private maintained knowledge, opt-in RTK command filterin
 and explicit workflow tools. Pi keeps ownership of models, authentication,
 native tools and subagent lifecycle.
 
-**v0.21.1 · Pi ≥1.3.0 · Node ≥22.19.0 · pnpm 10.33.0**
+**v0.22.0 · Pi ≥1.3.0 · Node ≥22.19.0 · pnpm 10.33.0**
 
 [Install and upgrade](docs/getting-started.md) · [Documentation](docs/README.md) ·
 [Source releases](https://github.com/mahirocoko/mahiro-pi/releases) ·
@@ -59,6 +59,7 @@ profile selection, restriction failures and upgrades.
 | [Status and notifications](docs/status.md) | Compact statusline, cache-only usage inspector, Git/context/RTK status, streaming activity and completion voice |
 | [RTK](docs/rtk.md) | Off/on native Bash filtering under current PSS authority, explicit rewrite previews and a native dashboard for upstream usage estimates |
 | [Trim-2](docs/trim.md) | Optional, explicitly requested previews of saved Bash logs with exact original recovery in Pi and T3 Code |
+| [Fast exploration and edits](docs/fast.md) | Opt-in workspace snapshot, bounded outline/slice/edit/check tools under PSS and secret guards and offline benchmark |
 | [Memory and recall](docs/agent-memory.md) | Private Markdown/Git knowledge, scoped drafts, bounded lexical retrieval and separately screened historical quotations |
 | [Letta memory roadmap](docs/letta-parity-roadmap.md) | Direct current-upstream implementation plan; historical scores and proof ladders are not work drivers |
 | [Guards and permissions](docs/guards.md) | One Root guard, public permission resolution, final-argument checks and filtered configuration helpers |
