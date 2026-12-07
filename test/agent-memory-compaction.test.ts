@@ -134,7 +134,7 @@ function fixture(version: 1 | 2 = 2) {
       return { kind: 'primary' }
     },
     assertTargets() {
-      abi.assertAccess()
+      return abi.assertAccess()
     },
     async authorize() {
       authorizations++

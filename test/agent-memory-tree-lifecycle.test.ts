@@ -149,7 +149,7 @@ function fixture(
       return { kind: 'primary' }
     },
     assertTargets() {
-      abi.assertAccess()
+      return abi.assertAccess()
     },
     async authorize() {
       await authorize()

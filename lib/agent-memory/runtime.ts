@@ -353,7 +353,11 @@ export function createAgentMemoryRuntime(pi: ExtensionAPI, config: RuntimeConfig
     await f.abi.authorize(f.tool, ctx, root, operation, signal)
     f.current()
     if (name === 'agent_memory_reflect') {
-      if (!objectShape(args, ['assignment']) || !bounded(args.assignment, 4096))
+      if (
+        !objectShape(args, ['assignment', 'fallbackAnyProject']) ||
+        !bounded(args.assignment, 4096) ||
+        (args.fallbackAnyProject !== undefined && typeof args.fallbackAnyProject !== 'boolean')
+      )
         throw new Error('Bounded explicit memory assignment required')
       return startWriter(ctx, args.assignment as string)
     }
@@ -817,13 +821,13 @@ export function createAgentMemoryRuntime(pi: ExtensionAPI, config: RuntimeConfig
   }
   const startWriter = (ctx: ExtensionContext, assignment?: string) => {
     const f = primary(ctx, 'agent_memory_reflect', 'write')
-    if (job) throw new Error('Managed memory writer already active')
+    if (job) throw memoryFailure('writer-active', 'Managed memory writer already active')
     const episodes = f.store.pendingEpisodes(f.project)
     if (!assignment && !episodes.length) return { skipped: 'no-unreviewed-episodes' }
     const service = f.abi.parentService()
     const role = service?.getAgentType('managed-memory-writer')
     if (!service || service.supportsInitialOutcomeClaim !== true || !role)
-      throw new Error('Locked native managed-memory writer unavailable')
+      throw memoryFailure('writer-route', 'Locked native managed-memory writer unavailable')
     const approved = installedWriter(resolveAgentDir(), role)
     preflightWriterRoute(ctx, approved)
     const view = f.store.createView(f.project)
@@ -1068,9 +1072,10 @@ export function createAgentMemoryRuntime(pi: ExtensionAPI, config: RuntimeConfig
       }, 120000)
       timer.unref?.()
       const currentRole = service.getAgentType('managed-memory-writer')
-      if (!currentRole) throw Error('Locked native managed-memory writer unavailable')
+      if (!currentRole) throw memoryFailure('writer-route', 'Locked native managed-memory writer unavailable')
       const route = installedWriter(resolveAgentDir(), currentRole)
-      if (route.text !== approved.text) throw Error('Approved writer route changed before dispatch')
+      if (route.text !== approved.text)
+        throw memoryFailure('writer-route', 'Approved writer route changed before dispatch')
       const resolvedRoute = preflightWriterRoute(ctx, route)
       own.id = service.spawn(
         'managed-memory-writer',

@@ -472,6 +472,7 @@ export default async function activateKernel(pi: ExtensionAPI) {
               const validated = validateMemoryAccess(tool, ctx, root, operation)
               const access = validated.access
               let ownerId = sessionId
+              let checkedOwnerPolicy: ReturnType<typeof getPermissionsService>
               if (access.kind === 'worker') {
                 const parentId = nativeParents.get(sessionId)
                 const parent = parentId ? nodes.get(parentId) : undefined
@@ -486,8 +487,16 @@ export default async function activateKernel(pi: ExtensionAPI) {
                   targets,
                 )
                 ownerId = lease.ownerId
+                if (parentId === ownerId) checkedOwnerPolicy = getPermissionsService(parentId)
               }
-              const policies = new Set([getPermissionsService(ownerId), getPermissionsService(sessionId)])
+              const ownerPolicy = getPermissionsService(ownerId)
+              const sessionPolicy = getPermissionsService(sessionId)
+              const policies = new Set(
+                [ownerPolicy, sessionPolicy].filter(
+                  (policy): policy is NonNullable<typeof policy> =>
+                    Boolean(policy) && policy !== checkedOwnerPolicy,
+                ),
+              )
               const policyStart = performance.now()
               let checks = 0
               for (const target of targets) {
@@ -498,8 +507,9 @@ export default async function activateKernel(pi: ExtensionAPI) {
                   (target !== root && !target.startsWith(`${root}/`))
                 )
                   throw Error('Memory target unavailable')
+                if (!ownerPolicy || !sessionPolicy) throw Error('Memory policy unavailable')
+                if (target === root) continue
                 for (const policy of policies) {
-                  if (!policy) throw Error('Memory policy unavailable')
                   for (const surface of operation === 'read'
                     ? ['read', 'path_read']
                     : ['read', 'path_read', 'path_write']) {

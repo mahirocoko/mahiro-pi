@@ -7,7 +7,8 @@ export function startGitMutation(
   args:
     | ['init', '--quiet']
     | ['add', '--', ...string[]]
-    | ['commit', '-m', 'Maintain private agent memory' | 'Initialize private managed memory'],
+    | ['commit', '-m', 'Maintain private agent memory' | 'Initialize private managed memory']
+    | ['repack', '-A', '-d', '-q'],
   env: NodeJS.ProcessEnv,
 ) {
   const child = spawn('git', ['--no-pager', ...args], {

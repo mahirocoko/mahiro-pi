@@ -460,7 +460,11 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
           const assignment =
             restText ||
             'Review unreviewed episodes and consolidate durable project/user lessons into tiered memory files without losing existing facts.'
-          const result = await runtime.run('agent_memory_reflect', { assignment }, ctx)
+          const result = await runtime.run(
+            'agent_memory_reflect',
+            { assignment, ...(!restText ? { fallbackAnyProject: true } : {}) },
+            ctx,
+          )
           observe('memory', result)
           ctx.ui.notify(JSON.stringify(result, null, 2), 'info')
           return
@@ -1009,6 +1013,13 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
       async execute(_id, args, signal, _update, ctx) {
         try {
           const observe = attention.capture(ctx)
+          if (
+            name === 'agent_memory_reflect' &&
+            args &&
+            typeof args === 'object' &&
+            'fallbackAnyProject' in args
+          )
+            throw new Error('Bounded assignment required')
           const result = await runtime.run(name, args, ctx, signal)
           observe('memory', result)
           return {

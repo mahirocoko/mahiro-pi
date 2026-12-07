@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent'
 import type { AgentTypeDescriptor } from '@gotgenes/pi-subagents'
 import { readProfileMetadata } from './profile.ts'
+import { memoryFailure } from './reasons.ts'
 
 export const writerThinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 export type WriterThinking = (typeof writerThinkingLevels)[number]
@@ -19,7 +20,10 @@ export function validateWriterRoute(model: unknown, thinking: unknown): WriterRo
       !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}\/[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,255}$/.test(model)) ||
     !writerThinkingLevels.includes(thinking as WriterThinking)
   )
-    throw Error('Exact provider/model-id or inherit and supported writer thinking required')
+    throw memoryFailure(
+      'writer-route',
+      'Exact provider/model-id or inherit and supported writer thinking required',
+    )
   return { model, thinking: thinking as WriterThinking }
 }
 export function validateWriterTemplate(text: string): WriterRoute {
@@ -29,9 +33,12 @@ export function validateWriterTemplate(text: string): WriterRoute {
   const normalize = (value: string) =>
     value.replace(/^model: [^\n]+\n(?=thinking:)/m, '').replace(/^thinking: [^\n]+$/m, 'thinking: @route')
   if (!canonical || !match || normalize(text) !== normalize(canonical))
-    throw Error('Managed writer differs from canonical template; explicit owner review required')
+    throw memoryFailure(
+      'writer-route',
+      'Managed writer differs from canonical template; explicit owner review required',
+    )
   if (model === 'inherit' && /^model:/m.test(text))
-    throw Error('Inherited writer model must omit the model slot')
+    throw memoryFailure('writer-route', 'Inherited writer model must omit the model slot')
   return validateWriterRoute(model, match[2])
 }
 export function renderWriterTemplate(route: WriterRoute, text = readProfileMetadata(source, false)!) {
@@ -44,7 +51,11 @@ export function renderWriterTemplate(route: WriterRoute, text = readProfileMetad
 }
 export function installedWriter(profile: string, role?: AgentTypeDescriptor) {
   const text = readProfileMetadata(writerDescriptorPath(profile), false)
-  if (!text) throw Error('Install the canonical managed-memory-writer role with an available route')
+  if (!text)
+    throw memoryFailure(
+      'writer-route',
+      'Install the canonical managed-memory-writer role with an available route',
+    )
   const route = validateWriterTemplate(text)
   const tools = ['agent_memory_read', 'agent_memory_edit', 'agent_memory_commit']
   if (
@@ -59,7 +70,8 @@ export function installedWriter(profile: string, role?: AgentTypeDescriptor) {
       role.toolNames?.length !== tools.length ||
       tools.some((tool) => !role.toolNames!.includes(tool)))
   )
-    throw Error(
+    throw memoryFailure(
+      'writer-route',
       'Locked native writer must match the approved installed descriptor; reload after route changes',
     )
   return { ...route, text, body: text.replace(/^---\n[\s\S]*?\n---\n/, '') }
@@ -72,7 +84,7 @@ export function preflightWriterRoute(ctx: ExtensionContext, route: WriterRoute) 
   validateWriterRoute(route.model, route.thinking)
   if (route.model === 'inherit') {
     if (!ctx.model || String(ctx.model.api) === 'pi-virtual')
-      throw Error('Current primary physical writer model unavailable')
+      throw memoryFailure('writer-route', 'Current primary physical writer model unavailable')
     route = {
       model: `${ctx.model.provider}/${ctx.model.id}`,
       thinking: ctx.model.reasoning ? route.thinking : 'off',
@@ -100,13 +112,16 @@ export function preflightWriterRoute(ctx: ExtensionContext, route: WriterRoute) 
     available[0].api !== physical[0].api ||
     available[0].baseUrl !== physical[0].baseUrl
   )
-    throw Error('Exact physical writer route unavailable; configure its provider or review install route')
+    throw memoryFailure(
+      'writer-route',
+      'Exact physical writer route unavailable; configure its provider or review install route',
+    )
   const model = physical[0]
   if (
     (route.thinking !== 'off' && !model.reasoning) ||
     model.thinkingLevelMap?.[route.thinking] === null ||
     (['xhigh', 'max'].includes(route.thinking) && model.thinkingLevelMap?.[route.thinking] === undefined)
   )
-    throw Error('Writer thinking is unsupported by the selected physical model')
+    throw memoryFailure('writer-route', 'Writer thinking is unsupported by the selected physical model')
   return route
 }

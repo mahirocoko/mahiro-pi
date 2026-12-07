@@ -12,7 +12,7 @@ import { verificationPartLimit } from '../lib/agent-memory/verification-evidence
 import { createMemoryStore } from '../lib/agent-memory/store.ts'
 import { digest } from '../lib/continuity/records.ts'
 import { memoryCurationDoctrine } from '../lib/agent-memory/guidance.ts'
-import { memoryFailure, memoryFailureCode } from '../lib/agent-memory/reasons.ts'
+import { memoryFailure, memoryFailureCode, publicMemoryError } from '../lib/agent-memory/reasons.ts'
 
 process.env.GIT_AUTHOR_NAME = 'Memory fixture'
 process.env.GIT_AUTHOR_EMAIL = 'fixture@example.invalid'
@@ -3802,5 +3802,72 @@ test('ABI1 status reports staged deprecation and formatMemorySummary surfaces le
     assert.doesNotMatch(abi2Summary, /deprecated/)
   } finally {
     f.close()
+  }
+})
+
+test('ABI1 dispatch-time writer route failures surface typed writer-route errors', async () => {
+  const expectedPublicMessage =
+    'Managed memory unavailable: configured managed-memory-writer model or thinking route is unavailable; check current model, provider availability, or writer route (reason: writer-route)'
+
+  const missingFixture = fixture()
+  try {
+    await missingFixture.emit('session_start')
+    const originalGetAgentType = missingFixture.service.getAgentType
+    let calls = 0
+    missingFixture.service.getAgentType = () => (++calls === 1 ? originalGetAgentType() : undefined)
+    await assert.rejects(
+      () =>
+        missingFixture.runtime.run(
+          'agent_memory_reflect',
+          { assignment: 'Dispatch-time missing writer role.' },
+          missingFixture.ctx,
+        ),
+      (err: unknown) => {
+        assert.equal(memoryFailureCode(err).reason, 'writer-route')
+        assert.equal((err as Error).message, 'Locked native managed-memory writer unavailable')
+        assert.equal(publicMemoryError(err).message, expectedPublicMessage)
+        return true
+      },
+    )
+    assert.equal(Boolean(missingFixture.spawned), false)
+    assert.equal(calls, 2)
+  } finally {
+    missingFixture.close()
+  }
+
+  const changedFixture = fixture()
+  try {
+    await changedFixture.emit('session_start')
+    const originalGetAgentType = changedFixture.service.getAgentType
+    let calls = 0
+    changedFixture.service.getAgentType = () => {
+      calls += 1
+      const current = originalGetAgentType()
+      if (calls === 2) {
+        const agentFile = join(process.env.PI_CODING_AGENT_DIR!, 'agents/managed-memory-writer.md')
+        const updated = readFileSync(agentFile, 'utf8').replace(/^thinking: medium$/m, 'thinking: high')
+        writeFileSync(agentFile, updated, 'utf8')
+        return { ...current, thinking: 'high' }
+      }
+      return current
+    }
+    await assert.rejects(
+      () =>
+        changedFixture.runtime.run(
+          'agent_memory_reflect',
+          { assignment: 'Dispatch-time changed writer route.' },
+          changedFixture.ctx,
+        ),
+      (err: unknown) => {
+        assert.equal(memoryFailureCode(err).reason, 'writer-route')
+        assert.equal((err as Error).message, 'Approved writer route changed before dispatch')
+        assert.equal(publicMemoryError(err).message, expectedPublicMessage)
+        return true
+      },
+    )
+    assert.equal(Boolean(changedFixture.spawned), false)
+    assert.equal(calls, 2)
+  } finally {
+    changedFixture.close()
   }
 })

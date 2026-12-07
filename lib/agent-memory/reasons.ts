@@ -15,6 +15,8 @@ export type MemoryReason =
   | 'patch-target-not-found'
   | 'patch-target-ambiguous'
   | 'budget'
+  | 'writer-active'
+  | 'writer-route'
   | 'unknown'
 export type MemoryFailureStage =
   | 'binding'
@@ -109,6 +111,10 @@ export function publicMemoryError(error: unknown, read = false): Error {
     'patch-target-ambiguous':
       'surgical patch oldText matches multiple locations; include more surrounding context',
     budget: 'file size or total memory budget exceeded; keep files concise or move details to reference/',
+    'writer-active':
+      'a background memory writer is already active; wait for it to finish or run /mh-memory cleanup',
+    'writer-route':
+      'configured managed-memory-writer model or thinking route is unavailable; check current model, provider availability, or writer route',
     unknown: 'valid arguments, scope, CAS, separate permission and healthy native binding required',
   }
   return new Error(`Managed memory unavailable: ${text[code.reason]} (reason: ${code.reason})${suffix}`)
@@ -145,6 +151,8 @@ export function decodeMemoryFailure(value: unknown): Error {
       'patch-target-not-found',
       'patch-target-ambiguous',
       'budget',
+      'writer-active',
+      'writer-route',
       'unknown',
     ].includes(reason as string) ||
     (Object.hasOwn(descriptors, 'failureStage') &&

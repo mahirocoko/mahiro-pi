@@ -97,7 +97,8 @@ interface Job {
   phase: 'starting' | 'running' | 'integrating' | 'retired'
   integrating?: Promise<void>
   stop(): void
-  cancel(outcome?: AttemptOutcome): void
+  cancel(outcome?: AttemptOutcome, cancelDraft?: boolean): void
+  cancelDraft(): void
   finish(): Promise<void>
 }
 function actionOf(args: unknown): unknown {
@@ -529,15 +530,25 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
             )
           return true
         }
-        const access = abi.assertAccess(tool, ctx, root, operation)
-        if (
-          expected &&
-          (access.kind !== expected.kind ||
-            (access.kind === 'worker' && expected.kind === 'worker' && access.value !== expected.value))
-        )
-          return false
-        for (let start = 0; start < paths.length; start += 32)
-          abi.assertTargets(tool, ctx, root, operation, paths.slice(start, start + 32))
+        if (!paths.length) {
+          const access = abi.assertAccess(tool, ctx, root, operation)
+          if (
+            expected &&
+            (access.kind !== expected.kind ||
+              (access.kind === 'worker' && expected.kind === 'worker' && access.value !== expected.value))
+          )
+            return false
+          return true
+        }
+        for (let start = 0; start < paths.length; start += 32) {
+          const access = abi.assertTargets(tool, ctx, root, operation, paths.slice(start, start + 32))
+          if (
+            expected &&
+            (access.kind !== expected.kind ||
+              (access.kind === 'worker' && expected.kind === 'worker' && access.value !== expected.value))
+          )
+            return false
+        }
         return true
       },
     }
@@ -701,6 +712,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
     assignment?: string,
     delivery?: readonly string[],
     launch?: ReflectionLaunch,
+    fallbackAnyProject = false,
   ) => {
     const token = launch?.token ?? epoch
     const serial = launch?.serial ?? admissionSerial
@@ -712,7 +724,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
     if (stale()) return { skipped: 'stale-launch' as const }
     await closeViewer()
     if (stale()) return { skipped: 'stale-launch' as const }
-    if (starting || job) throw Error('Managed memory writer already active')
+    if (starting || job) throw memoryFailure('writer-active', 'Managed memory writer already active')
     if (assignment !== undefined && !bounded(assignment, 4096))
       throw Error('Bounded explicit memory assignment required')
     starting = true
@@ -728,13 +740,26 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         throw Error('Primary writer launch required')
       const { config } = await f.barrier()
       if (assignment === undefined && !config.automatic) return { skipped: 'automatic-off' }
-      const writerProject = launch?.targetProject ?? f.project
+      let writerProject = launch?.targetProject ?? f.project
       if (writerProject !== f.project && !config.projects.some((entry) => entry.id === writerProject))
         return { skipped: 'unmapped-project' as const }
       if (delivery && (delivery.length < 1 || delivery.length > reflectionDeliveryLimit))
         throw Error('Invalid episode delivery')
-      const episodes = delivery
-        ? await f.request('selectEpisodes', { project: writerProject, ids: [...delivery] })
+      let selectedIds = delivery ? [...delivery] : undefined
+      if (!delivery && !launch && fallbackAnyProject) {
+        const backlog = await f.request('episodeBacklog', {
+          project: writerProject,
+          limit: reflectionDeliveryLimit,
+          fallbackAnyProject: true,
+        })
+        const targetProject = backlog.project ?? writerProject
+        if (targetProject !== f.project && !config.projects.some((entry) => entry.id === targetProject))
+          return { skipped: 'unmapped-project' as const }
+        writerProject = targetProject
+        if (backlog.ids.length) selectedIds = backlog.ids
+      }
+      const episodes = selectedIds
+        ? await f.request('selectEpisodes', { project: writerProject, ids: selectedIds })
         : await f.request('episodes', { project: writerProject })
       if (delivery && !episodes.length) return { skipped: 'selection-empty' }
       if (assignment === undefined && !delivery && !episodes.length)
@@ -745,7 +770,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
       const service = f.abi.parentService()
       const role = service?.getAgentType('managed-memory-writer')
       if (!service || service.supportsInitialOutcomeClaim !== true || !role)
-        throw Error('Locked native writer unavailable')
+        throw memoryFailure('writer-route', 'Locked native writer unavailable')
       const approved = installedWriter(resolveAgentDir(), role)
       preflightWriterRoute(ctx, approved)
       const prefix = await branch(ctx)
@@ -771,16 +796,6 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
       }
       const attempt = createAttempt(episodes.length, value.deadline)
       const latestProject = f.project
-      latestAttempt = {
-        value: attempt,
-        matches: (context, configHash, project) =>
-          active &&
-          epoch === token &&
-          pinned === f.node &&
-          context.sessionManager === ctx.sessionManager &&
-          configHash === value.configHash &&
-          project === latestProject,
-      }
       let revoke: (() => void) | undefined
       let timer: NodeJS.Timeout | undefined
       let publicationDeadline: number | undefined
@@ -875,6 +890,27 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         }
       }
       jobContext.barrier = dataBarrier
+      const scheduleDraftCancel = () => {
+        if (retiringGracefully || !active || token !== epoch || binding !== writerBinding) return
+        void lifetime.track(async () => {
+          try {
+            if (retiringGracefully || !active || token !== epoch || binding !== writerBinding) return
+            const cleanup = await resolve(ctx, 'agent_memory_manage', 'write', undefined, undefined, false)
+            const cleanupCurrent = cleanup.context.current
+            cleanup.context.current = (targets) =>
+              !retiringGracefully &&
+              token === epoch &&
+              binding === writerBinding &&
+              cleanup.engine === f.engine &&
+              cleanup.access.kind === 'primary' &&
+              cleanupCurrent(targets)
+            assertCurrent(cleanup.context)
+            await cleanup.engine.request('cancel', { view: value.view }, cleanup.context)
+          } catch {
+            // Best-effort draft cancellation on worker abort/deadline; never masks primary state.
+          }
+        })
+      }
       own = {
         id: undefined,
         value,
@@ -886,7 +922,9 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
           for (const dispose of disposers.splice(0)) dispose()
           if (job === own) job = undefined
         },
-        cancel(result = 'cancelled') {
+        cancelDraft: scheduleDraftCancel,
+        cancel(result = 'cancelled', cancelDraft = true) {
+          const previousPhase = own.phase
           if (requested) {
             retireDrain(drainId)
             if (result === 'deadline') recordReflectionRetryOutcome(reflection, false)
@@ -899,6 +937,8 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
           const id = own.id
           own.stop()
           if (id) service.abort(id)
+          if (cancelDraft && (previousPhase === 'starting' || previousPhase === 'running'))
+            scheduleDraftCancel()
           if (ctx.mode === 'rpc' && token === epoch) publishInitialStatus(ctx)
         },
         finish: () =>
@@ -1025,7 +1065,9 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
               if (!reflection.drain) capacityDrainHeld = false
             }
             if (integrated && episodes.length) {
-              await f.request('manage', { action: 'cleanup-episodes', project: f.project }).catch(() => {})
+              await f
+                .request('manage', { action: 'cleanup-episodes', project: value.project })
+                .catch(() => {})
             }
             if (integrated && isPrimaryUi(ctx)) {
               try {
@@ -1049,7 +1091,11 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
             }
           }),
       }
-      if (stale()) return { skipped: 'stale-launch' as const }
+      if (stale()) {
+        own.stop()
+        scheduleDraftCancel()
+        return { skipped: 'stale-launch' as const }
+      }
       job = own
       const wake = (event: unknown) => {
         if (
@@ -1069,15 +1115,27 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
       try {
         if (stale()) {
           own.stop()
+          scheduleDraftCancel()
           return { skipped: 'stale-launch' as const }
+        }
+        latestAttempt = {
+          value: attempt,
+          matches: (context, configHash, project) =>
+            active &&
+            epoch === token &&
+            pinned === f.node &&
+            context.sessionManager === ctx.sessionManager &&
+            configHash === value.configHash &&
+            project === latestProject,
         }
         assertCurrent(f.context)
         // No await between final installed/loaded-role/physical-route validation
         // and public synchronous spawn. Explicit options survive queue delays.
         const currentRole = service.getAgentType('managed-memory-writer')
-        if (!currentRole) throw Error('Locked native writer unavailable')
+        if (!currentRole) throw memoryFailure('writer-route', 'Locked native writer unavailable')
         const route = installedWriter(resolveAgentDir(), currentRole)
-        if (route.text !== approved.text) throw Error('Approved writer route changed before dispatch')
+        if (route.text !== approved.text)
+          throw memoryFailure('writer-route', 'Approved writer route changed before dispatch')
         const resolvedRoute = preflightWriterRoute(ctx, route)
         own.id = service.spawn(
           'managed-memory-writer',
@@ -1188,7 +1246,10 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
           }
           return true
         } catch (error) {
-          if (error instanceof Error && error.message === 'Managed memory writer already active')
+          if (
+            memoryFailureCode(error).reason === 'writer-active' ||
+            (error instanceof Error && error.message === 'Managed memory writer already active')
+          )
             return Boolean(job)
           if (reflectionLaunchLive(ctx, launch)) {
             retireDrain(launch.drainId)
@@ -1342,6 +1403,8 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         }
       }
     }
+    let preWorkerView: string | undefined
+    let fallbackCancelWorkerDraft: (() => void) | undefined
     if (
       name === 'agent_memory_manage' &&
       objectShape(args, ['action']) &&
@@ -1358,7 +1421,12 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
       compactionSerial++
       compacting = undefined
       pending = undefined
-      job?.cancel()
+      if (job && (job.phase === 'starting' || job.phase === 'running')) {
+        const preJob = job
+        preWorkerView = preJob.value.view
+        fallbackCancelWorkerDraft = () => preJob.cancelDraft()
+      }
+      job?.cancel('cancelled', false)
     }
     const manageRead = (action: unknown) =>
       action === 'status' || action === 'doctor' || action === 'palace' || action === 'migration-export'
@@ -1371,14 +1439,20 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
       typeof args.projectId === 'string'
         ? args.projectId
         : undefined
-    const f = await resolve(
-      ctx,
-      name,
-      name === 'agent_memory_read' || requestedRead ? 'read' : 'write',
-      signal,
-      explicitInitProjectId,
-      !integrateProposal, // Recovery must not change the configuration it certifies.
-    )
+    let f: Awaited<ReturnType<typeof resolve>>
+    try {
+      f = await resolve(
+        ctx,
+        name,
+        name === 'agent_memory_read' || requestedRead ? 'read' : 'write',
+        signal,
+        explicitInitProjectId,
+        !integrateProposal, // Recovery must not change the configuration it certifies.
+      )
+    } catch (error) {
+      fallbackCancelWorkerDraft?.()
+      throw error
+    }
     const retirePrimaryUnpublished = async (
       view?: string,
       stagedFrom?: string,
@@ -1411,13 +1485,17 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
       }
     }
     if (name === 'agent_memory_reflect') {
-      if (!objectShape(args, ['assignment']) || typeof args.assignment !== 'string')
+      if (
+        !objectShape(args, ['assignment', 'fallbackAnyProject']) ||
+        typeof args.assignment !== 'string' ||
+        (args.fallbackAnyProject !== undefined && typeof args.fallbackAnyProject !== 'boolean')
+      )
         throw Error('Bounded assignment required')
       if (f.access.kind === 'primary') {
         await awaitIntegrating(signal)
         assertCurrent(f.context)
       }
-      return await startWriter(ctx, args.assignment)
+      return await startWriter(ctx, args.assignment, undefined, undefined, args.fallbackAnyProject === true)
     }
     if (name === 'agent_memory_manage') {
       if (
@@ -1866,7 +1944,12 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         compactionSerial++
         compacting = undefined
         pending = undefined
-        job?.cancel()
+        const workerViews = new Set<string>()
+        if (preWorkerView) workerViews.add(preWorkerView)
+        if (job && (job.phase === 'starting' || job.phase === 'running')) workerViews.add(job.value.view)
+        job?.cancel('cancelled', false)
+        for (const workerView of workerViews)
+          await f.request('cancel', { view: workerView }).catch(() => undefined)
         if (draft) await f.request('cancel', { view: draft.view })
         draft = undefined
         return { cancelled: true }
@@ -1877,8 +1960,19 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         compactionSerial++
         compacting = undefined
         pending = undefined
-        job?.cancel()
+        const workerViews = new Set<string>()
+        if (preWorkerView) workerViews.add(preWorkerView)
+        if (job && (job.phase === 'starting' || job.phase === 'running')) workerViews.add(job.value.view)
+        job?.cancel('cancelled', false)
         let cancelledDraft = false
+        for (const workerView of workerViews) {
+          await f.engine.retireUnpublished(workerView, f.context).catch(() => undefined)
+          const cancelled = await f
+            .request('cancel', { view: workerView })
+            .then(() => true)
+            .catch(() => false)
+          if (cancelled) cancelledDraft = true
+        }
         if (draft) {
           const oldView = draft.view
           draft = undefined

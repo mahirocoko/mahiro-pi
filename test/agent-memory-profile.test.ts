@@ -9,6 +9,7 @@ import {
   parseMemorySelection,
   readMemorySelection,
 } from '../lib/agent-memory/profile.ts'
+import { memoryFailureCode } from '../lib/agent-memory/reasons.ts'
 import {
   installedWriter,
   preflightWriterRoute,
@@ -122,23 +123,53 @@ test('physical preflight rejects unavailable descriptor despite available parent
   assert.equal(preflightWriterRoute(ctx, route), route)
   const parent = { ...physical, id: 'writer-similar' }
   available = [parent]
-  assert.throws(() => preflightWriterRoute(ctx, route), /unavailable/)
+  assert.throws(
+    () => preflightWriterRoute(ctx, route),
+    (err) =>
+      err instanceof Error &&
+      /unavailable/.test(err.message) &&
+      memoryFailureCode(err).reason === 'writer-route',
+  )
   all = [parent]
   found = parent
-  assert.throws(() => preflightWriterRoute(ctx, route), /unavailable/)
+  assert.throws(
+    () => preflightWriterRoute(ctx, route),
+    (err) =>
+      err instanceof Error &&
+      /unavailable/.test(err.message) &&
+      memoryFailureCode(err).reason === 'writer-route',
+  )
   all = [{ ...physical, api: 'pi-virtual' }]
   available = all
   found = all[0]
-  assert.throws(() => preflightWriterRoute(ctx, route), /unavailable/)
+  assert.throws(
+    () => preflightWriterRoute(ctx, route),
+    (err) =>
+      err instanceof Error &&
+      /unavailable/.test(err.message) &&
+      memoryFailureCode(err).reason === 'writer-route',
+  )
   all = [{ ...physical, reasoning: false }]
   available = all
   found = all[0]
-  assert.throws(() => preflightWriterRoute(ctx, route), /thinking/)
+  assert.throws(
+    () => preflightWriterRoute(ctx, route),
+    (err) =>
+      err instanceof Error &&
+      /thinking/.test(err.message) &&
+      memoryFailureCode(err).reason === 'writer-route',
+  )
   assert.equal(preflightWriterRoute(ctx, { ...route, thinking: 'off' }).model, route.model)
   all = [physical]
   available = all
   found = physical
-  assert.throws(() => preflightWriterRoute(ctx, { ...route, thinking: 'xhigh' }), /thinking/)
+  assert.throws(
+    () => preflightWriterRoute(ctx, { ...route, thinking: 'xhigh' }),
+    (err) =>
+      err instanceof Error &&
+      /thinking/.test(err.message) &&
+      memoryFailureCode(err).reason === 'writer-route',
+  )
 })
 
 test('inherited writer resolves each current main model without changing fixed routes or resolving auth', () => {
@@ -170,8 +201,20 @@ test('inherited writer resolves each current main model without changing fixed r
   assert.deepEqual(preflightWriterRoute(ctx, pinned), pinned, 'explicit routes do not follow main changes')
   assert.deepEqual(pinned, { model: 'faux/first', thinking: 'medium' }, 'queued options stay pinned')
   ctx.model = undefined
-  assert.throws(() => preflightWriterRoute(ctx, inherited), /Current primary/)
+  assert.throws(
+    () => preflightWriterRoute(ctx, inherited),
+    (err) =>
+      err instanceof Error &&
+      /Current primary/.test(err.message) &&
+      memoryFailureCode(err).reason === 'writer-route',
+  )
   ctx.model = { ...first, api: 'pi-virtual' } as ExtensionContext['model']
   // Virtual primary routes cannot gain authority from a matching physical ID.
-  assert.throws(() => preflightWriterRoute(ctx, inherited), /unavailable/)
+  assert.throws(
+    () => preflightWriterRoute(ctx, inherited),
+    (err) =>
+      err instanceof Error &&
+      /unavailable/.test(err.message) &&
+      memoryFailureCode(err).reason === 'writer-route',
+  )
 })

@@ -29,6 +29,8 @@ export interface PublicationResult extends Receipt {
   commitStarted: boolean
   lockRetained: boolean
 }
+export const gitRepackThreshold = 384
+
 // Only fixed native actions. No child permit, command endpoint, shell, Git config override,
 // identity override, hook bypass, force cleanup, lock stealing or uncertain replay.
 export class MemoryPublisher {
@@ -39,9 +41,15 @@ export class MemoryPublisher {
   }
   private engine: MemoryEngineController
   private environment: NodeJS.ProcessEnv
-  constructor(engine: MemoryEngineController, environment: NodeJS.ProcessEnv = engineEnvironment()) {
+  private repackThreshold: number
+  constructor(
+    engine: MemoryEngineController,
+    environment: NodeJS.ProcessEnv = engineEnvironment(),
+    repackThreshold = gitRepackThreshold,
+  ) {
     this.engine = engine
     this.environment = environment
+    this.repackThreshold = repackThreshold
   }
   async publish(plan: Plan, context: OperationContext): Promise<PublicationResult> {
     if (context.admission) {
@@ -70,6 +78,7 @@ export class MemoryPublisher {
     let commitStarted = false
     let stage: Stage = 'prepared'
     let receipt: Receipt = { stage }
+    let gitEntries = 0
     const request = <M extends 'journal' | 'fence' | 'chunk' | 'reconcile'>(
       method: M,
       input: Parameters<MemoryEngineController['request']>[1],
@@ -323,7 +332,7 @@ export class MemoryPublisher {
         await fence()
         await journal({ stage: 'commit_start_intent' })
         await fence()
-        await gitCheck()
+        gitEntries = await gitCheck()
         // Decisive boundary: actual current callback immediately followed by exact spawn.
         current(
           [root, join(root, '.git')],
@@ -352,6 +361,17 @@ export class MemoryPublisher {
         }
         const error = await result
         if (error) throw error
+        if (gitEntries >= this.repackThreshold) {
+          try {
+            assertCurrent(context)
+            await gitCheck()
+            current([root, join(root, '.git')])
+            await startGitMutation(root, ['repack', '-A', '-d', '-q'], engineEnvironment(this.environment))
+              .completed
+          } catch {
+            // Best-effort lossless packfile maintenance; never masks a committed publication receipt.
+          }
+        }
       }
       executor.seal() // all canonical/native work has joined; no further publication starts
       await journal({ stage: 'head_observed' })

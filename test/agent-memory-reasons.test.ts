@@ -29,6 +29,8 @@ const reasons = [
   'patch-target-not-found',
   'patch-target-ambiguous',
   'budget',
+  'writer-active',
+  'writer-route',
   'unknown',
 ] as const
 
@@ -346,4 +348,17 @@ test('safe memory publisher success-shaped failure and reconciliation never retu
     assert.equal(reconciled.lockRetained, true)
     assert.ok(!JSON.stringify(reconciled).includes(secret))
   }
+})
+
+test('writer-active and writer-route failures report actionable non-unknown diagnostics without echoing raw errors', () => {
+  const active = publicMemoryError(memoryFailure('writer-active', secret))
+  assert.match(active.message, /background memory writer is already active/)
+  assert.match(active.message, /\/mh-memory cleanup/)
+  assert.match(active.message, /\(reason: writer-active\)/)
+  assert.ok(!active.message.includes(secret))
+
+  const route = publicMemoryError(memoryFailure('writer-route', secret))
+  assert.match(route.message, /managed-memory-writer model or thinking route is unavailable/)
+  assert.match(route.message, /\(reason: writer-route\)/)
+  assert.ok(!route.message.includes(secret))
 })

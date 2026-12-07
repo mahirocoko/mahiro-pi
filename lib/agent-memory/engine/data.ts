@@ -193,7 +193,6 @@ export class MemoryDataEngine {
     await atomicPrivate(path, text)
   }
   private async gitBytes(args: string[], logical: string[] = [], input?: string) {
-    await this.gate([this.root, join(this.root, '.git')], logical, 'git')
     await gitSafety(this.root, (targets) => this.gate(targets.physical, targets.logical, 'git'), logical)
     this.signal?.throwIfAborted()
     this.counters.gitCalls++

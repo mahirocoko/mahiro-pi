@@ -4,6 +4,7 @@ import { constants, renameSync } from 'node:fs'
 import { link, lstat, mkdir, open, readdir, realpath, rename, unlink } from 'node:fs/promises'
 import { dirname, isAbsolute, join, parse, relative, resolve } from 'node:path'
 import type { Checkpoint } from './protocol.ts'
+import { memoryFailure } from '../reasons.ts'
 
 export type Check = (targets: Checkpoint) => Promise<void>
 // Explicit OS/Git environment only. Never forward provider/SDK/profile/auth settings.
@@ -207,7 +208,7 @@ export async function gitSafety(root: string, check?: Check, logical: string[] =
       entries.map((entry) => join(directories[index], entry)),
     )
     count += paths.length
-    if (count > 8192) throw Error('Git metadata capacity exceeded')
+    if (count > 8192) throw memoryFailure('capacity', 'Git metadata capacity exceeded')
     for (let start = 0; start < paths.length; start += 32) {
       const batch = paths.slice(start, start + 32)
       await gate(batch)
@@ -229,6 +230,7 @@ export async function gitSafety(root: string, check?: Check, logical: string[] =
       }
     }
   }
+  return count
 }
 export const contained = (root: string, path: string) => {
   const part = relative(root, path)

@@ -32,10 +32,11 @@ import {
   engineEnvironment,
   gitBlobBatches,
   gitBlobLimits,
+  gitSafety,
   parseGitBlobs,
 } from '../lib/agent-memory/engine/io.ts'
 import { parseOperation, validatePlan } from '../lib/agent-memory/engine/operation.ts'
-import { reserveExecutor } from '../lib/agent-memory/engine/executor.ts'
+import { executorDrained, reserveExecutor } from '../lib/agent-memory/engine/executor.ts'
 import { acquireOperationLock, operationLockContended } from '../lib/agent-memory/engine/owned-lock.ts'
 import { parseDraft } from '../lib/agent-memory/engine/manifest.ts'
 import {
@@ -5539,6 +5540,102 @@ test('publisher dirty preflight fails without creating .lock and post-claim chec
       readFileSync(join(f.root, '.views/.engine-v2/journal', `${prepB.plan.id}.json`), 'utf8'),
     )
     assert.equal(journal.receipt.stage, 'not_committed_dirty')
+  } finally {
+    await f.close()
+  }
+})
+
+test('publisher runs automatic lossless repack after reconciled commit at threshold', async () => {
+  const f = fixture(0)
+  try {
+    const view = await f.engine.request('create', { project: 'project', shared: true }, f.context)
+    await f.engine.request(
+      'edit',
+      {
+        view: view.view,
+        path: 'global/repack.md',
+        expectedHash: null,
+        text: '# Repack check\nConsolidated objects preserve committed state.\n',
+        sources: [],
+      },
+      f.context,
+    )
+    await f.engine.request('ready', { view: view.view }, f.context)
+    const prep = await f.engine.request('prepare', { view: view.view, reviewed: [] }, f.context)
+    assert.ok('plan' in prep)
+
+    const publisher = new MemoryPublisher(f.engine, f.env, 1)
+    const result = await publisher.publish(prep.plan, f.context)
+    assert.equal(result.stage, 'reconciled_committed')
+    assert.equal(result.mutated, true)
+    assert.equal(result.commitStarted, true)
+    assert.equal(result.lockRetained, false)
+    assert.equal(existsSync(join(f.root, '.lock')), false)
+    assert.doesNotThrow(() => f.git('cat-file', '-e', `${result.revision}:global/repack.md`))
+    assert.equal(
+      readdirSync(join(f.root, '.git/objects/pack')).some((name) => name.endsWith('.pack')),
+      true,
+    )
+    assert.ok((await gitSafety(f.root)) > 0)
+  } finally {
+    await f.close()
+  }
+})
+
+test('post-commit repack failure never masks reconciled_committed receipt or retains .lock', async () => {
+  const f = fixture(0)
+  try {
+    const view = await f.engine.request('create', { project: 'project', shared: true }, f.context)
+    await f.engine.request(
+      'edit',
+      {
+        view: view.view,
+        path: 'global/repack-fail.md',
+        expectedHash: null,
+        text: '# Repack failure safety\nCommitted receipt remains intact.\n',
+        sources: [],
+      },
+      f.context,
+    )
+    await f.engine.request('ready', { view: view.view }, f.context)
+    const prep = await f.engine.request('prepare', { view: view.view, reviewed: [] }, f.context)
+    assert.ok('plan' in prep)
+
+    let failedRepack = false
+    const journalPath = join(f.root, '.views/.engine-v2/journal', `${prep.plan.id}.json`)
+    const gitDir = join(f.root, '.git')
+    const wrappedContext: OperationContext = {
+      ...f.context,
+      current(targets) {
+        if (
+          !failedRepack &&
+          targets.logical.length === 0 &&
+          targets.physical.length === 2 &&
+          targets.physical[0] === f.root &&
+          targets.physical[1] === gitDir &&
+          existsSync(journalPath) &&
+          (() => {
+            const raw = readFileSync(journalPath, 'utf8')
+            return raw.includes('"commit_started"') && !raw.includes('"head_observed"')
+          })()
+        ) {
+          assert.equal(executorDrained(f.root, prep.plan.id, prep.plan.digest), false)
+          failedRepack = true
+          throw Error('Simulated repack authority loss')
+        }
+        return f.context.current(targets)
+      },
+    }
+
+    const publisher = new MemoryPublisher(f.engine, f.env, 1)
+    const result = await publisher.publish(prep.plan, wrappedContext)
+    assert.equal(failedRepack, true)
+    assert.equal(result.stage, 'reconciled_committed')
+    assert.equal(result.mutated, true)
+    assert.equal(result.commitStarted, true)
+    assert.equal(result.lockRetained, false)
+    assert.equal(existsSync(join(f.root, '.lock')), false)
+    assert.equal(existsSync(join(f.root, 'global/repack-fail.md')), true)
   } finally {
     await f.close()
   }

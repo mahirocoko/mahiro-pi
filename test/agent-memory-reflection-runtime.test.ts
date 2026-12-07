@@ -29,7 +29,7 @@ import {
   resolveProjectSlug,
 } from '../lib/agent-memory/experimental-runtime.ts'
 import { registerOfflineMaintenanceSession } from '../lib/agent-memory/offline-bootstrap.ts'
-import { memoryFailureCode, offlineResetFailureCode } from '../lib/agent-memory/reasons.ts'
+import { memoryFailureCode, offlineResetFailureCode, publicMemoryError } from '../lib/agent-memory/reasons.ts'
 import { destroyNoBackup } from '../lib/agent-memory/engine/offline-reset.ts'
 import { offlineAssurance } from '../lib/agent-memory/engine/offline-maintenance.ts'
 import type { EngineWorkerValue } from '../lib/agent-memory/experimental-contracts.ts'
@@ -204,7 +204,7 @@ function fixture(
       return { kind: 'primary' as const }
     },
     assertTargets(tool: unknown, context: ExtensionContext) {
-      abi.assertAccess(tool, context)
+      return abi.assertAccess(tool, context)
     },
     maintenanceAccess() {
       return abi.assertAccess()
@@ -3312,3 +3312,191 @@ for (const mode of ['remember', 'edit-commit'] as const) {
     })
   }
 }
+
+test('default dream drains mapped cross-project backlog when current project is empty while scoped reflect stays single-project', async () => {
+  const f = fixture(undefined, { extraProjects: ['other'] })
+  try {
+    await f.emit('session_start')
+    const episodes: Episode[] = Array.from({ length: 40 }, (_, i) => ({
+      id: digest(`dream-fallback-${i}`),
+      project: 'other',
+      session: 'synthetic-session',
+      evidence: 'observed-native-unverified',
+      observedAt: `2026-01-01T00:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}.000Z`,
+      entryHash: digest(`dream-fallback-entry-${i}`),
+      input: { text: `Dream episode ${i}`, source: 'rpc' },
+      actions: [{ text: 'Verified outcome' }],
+      results: [],
+      outcome: 'completed',
+      assistantSteps: 0,
+    }))
+    f.seedEpisodes(episodes)
+
+    await f.runtime.run('agent_memory_reflect', { assignment: 'Current project only.' }, f.ctx)
+    assert.equal(f.spawns.length, 1)
+    const scopedPayload = JSON.parse(f.spawns[0]!.prompt) as { project: string; episodes: Episode[] }
+    assert.equal(scopedPayload.project, 'project')
+    assert.equal(scopedPayload.episodes.length, 0)
+
+    await f.runtime.run('agent_memory_manage', { action: 'cancel' }, f.ctx)
+
+    await f.runtime.run(
+      'agent_memory_reflect',
+      { assignment: 'Dream backlog.', fallbackAnyProject: true },
+      f.ctx,
+    )
+    assert.equal(f.spawns.length, 2)
+    const fallbackPayload = JSON.parse(f.spawns[1]!.prompt) as { project: string; episodes: Episode[] }
+    assert.equal(fallbackPayload.project, 'other')
+    assert.equal(fallbackPayload.episodes.length, 32)
+
+    await f.finish('completed')
+    const remainingFiles = readdirSync(join(f.root, '.episodes')).filter((name) => name.endsWith('.json'))
+    assert.equal(remainingFiles.length, 8)
+  } finally {
+    await f.close()
+  }
+})
+
+test('active writer rejection classifies as writer-active with /mh-memory cleanup guidance', async () => {
+  const f = fixture()
+  try {
+    await f.emit('session_start')
+    await f.runtime.run('agent_memory_reflect', { assignment: 'First writer.' }, f.ctx)
+    await assert.rejects(
+      f.runtime.run('agent_memory_reflect', { assignment: 'Second writer.' }, f.ctx),
+      (err: unknown) => {
+        assert.equal(memoryFailureCode(err).reason, 'writer-active')
+        const publicErr = publicMemoryError(err)
+        assert.match(publicErr.message, /\(reason: writer-active\)/)
+        assert.match(publicErr.message, /\/mh-memory cleanup/)
+        return true
+      },
+    )
+  } finally {
+    await f.close()
+  }
+})
+
+test('cancelling or cleaning up a running worker cancels and reclaims its never-prepared open draft', async () => {
+  const f = fixture()
+  try {
+    await f.emit('session_start')
+
+    await f.runtime.run('agent_memory_reflect', { assignment: 'Writer one.' }, f.ctx)
+    const view1 = f.binding()?.value.view
+    assert.ok(view1)
+    const draftPath1 = join(f.root, '.views/.engine-v2/drafts', `${view1}.json`)
+    assert.equal(existsSync(draftPath1), true)
+    assert.equal(JSON.parse(readFileSync(draftPath1, 'utf8')).state, 'open')
+
+    await f.runtime.run('agent_memory_manage', { action: 'cancel' }, f.ctx)
+    assert.equal(f.binding(), undefined)
+    assert.equal(JSON.parse(readFileSync(draftPath1, 'utf8')).state, 'cancelled')
+
+    await f.runtime.run('agent_memory_reflect', { assignment: 'Writer two.' }, f.ctx)
+    const view2 = f.binding()?.value.view
+    assert.ok(view2)
+    const draftPath2 = join(f.root, '.views/.engine-v2/drafts', `${view2}.json`)
+    assert.equal(existsSync(draftPath2), true)
+    assert.equal(JSON.parse(readFileSync(draftPath2, 'utf8')).state, 'open')
+
+    const cleaned = (await f.runtime.run('agent_memory_manage', { action: 'cleanup' }, f.ctx)) as {
+      cleaned?: boolean
+      cancelledDraft?: boolean
+      reclaimedDrafts?: number
+    }
+    assert.equal(cleaned.cleaned, true)
+    assert.equal(cleaned.cancelledDraft, true)
+    assert.ok((cleaned.reclaimedDrafts ?? 0) >= 2)
+    assert.equal(existsSync(draftPath1), false)
+    assert.equal(existsSync(draftPath2), false)
+  } finally {
+    await f.close()
+  }
+})
+
+test('stale post-create reflection launch cancels open draft without clobbering latestAttempt or drain', async (t) => {
+  const f = fixture()
+  try {
+    await f.emit('session_start')
+    await f.runtime.run('agent_memory_reflect', { assignment: 'Prior attempt' }, f.ctx)
+    await f.runtime.run('agent_memory_manage', { action: 'cancel' }, f.ctx)
+    await f.runtime.run('agent_memory_manage', { action: 'cleanup' }, f.ctx)
+
+    const beforeStatus = (await f.runtime.run('agent_memory_manage', { action: 'status' }, f.ctx)) as {
+      latestAttempt: { outcome?: string; startedAt?: number; finishedAt?: number } | null
+    }
+    assert.equal(beforeStatus.latestAttempt?.outcome, 'cancelled')
+    const priorSpawns = f.spawns.length
+
+    const draftsDir = join(f.root, '.views', '.engine-v2', 'drafts')
+    const origRequest = MemoryEngineController.prototype.request
+    let invalidated = false
+    let foreground: Promise<unknown> | undefined
+    t.mock.method(
+      MemoryEngineController.prototype,
+      'request',
+      async function (this: MemoryEngineController, method: any, input: any, context: any) {
+        const res = await origRequest.call(this, method, input, context)
+        if (
+          !invalidated &&
+          method === 'create' &&
+          existsSync(draftsDir) &&
+          readdirSync(draftsDir).some((n) => n.endsWith('.json'))
+        ) {
+          invalidated = true
+          foreground = f.emit('before_agent_start', { systemPrompt: 'Foreground during post-create' })
+        }
+        return res
+      },
+    )
+
+    try {
+      await f.turn('stale-after-create', 25)
+    } finally {
+      t.mock.restoreAll()
+    }
+    assert.equal(invalidated, true)
+    assert.ok(foreground)
+    await foreground
+    assert.equal(f.spawns.length, priorSpawns)
+
+    let staleDraftPath = ''
+    await until(() => {
+      if (!existsSync(draftsDir)) return false
+      const files = readdirSync(draftsDir).filter((n) => n.endsWith('.json'))
+      if (files.length !== 1) return false
+      staleDraftPath = join(draftsDir, files[0]!)
+      const draft = JSON.parse(readFileSync(staleDraftPath, 'utf8')) as { state?: string }
+      return draft.state === 'cancelled'
+    })
+
+    const afterStaleStatus = (await f.runtime.run('agent_memory_manage', { action: 'status' }, f.ctx)) as {
+      latestAttempt: { outcome?: string; startedAt?: number; finishedAt?: number } | null
+    }
+    assert.deepEqual(afterStaleStatus.latestAttempt, beforeStatus.latestAttempt)
+
+    const cleaned = (await f.runtime.run('agent_memory_manage', { action: 'cleanup' }, f.ctx)) as {
+      cleaned?: boolean
+      cancelledDraft?: boolean
+      reclaimedDrafts?: number
+    }
+    assert.equal(cleaned.cleaned, true)
+    assert.equal(cleaned.cancelledDraft, false)
+    assert.ok((cleaned.reclaimedDrafts ?? 0) >= 1)
+    assert.equal(existsSync(staleDraftPath), false)
+
+    await f.turn('resume-stale-drain', 1)
+    await until(() => f.spawns.length === priorSpawns + 1)
+    const resumed = JSON.parse(f.spawns[priorSpawns]!.prompt) as {
+      project: string
+      episodes: Episode[]
+    }
+    assert.ok(resumed.episodes.some((ep) => 'input' in ep && ep.input.text === 'stale-after-create'))
+
+    await f.runtime.run('agent_memory_manage', { action: 'cancel' }, f.ctx)
+  } finally {
+    await f.close()
+  }
+})
