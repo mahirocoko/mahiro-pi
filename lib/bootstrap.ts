@@ -950,11 +950,18 @@ export const inspectBootstrap = (
       explicitExtensions.some((entry: any) => typeof entry !== 'string')
     )
       throw new Error('Unsupported extension settings')
-    // The reviewed Root cutover used these two direct entries. Keep them exact:
-    // SDK resource identity deduplicates bootstrap; worker remains additive.
+    // Keep direct entries exact: SDK resource identity deduplicates bootstrap;
+    // additive opt-in extensions outside the 13-entry manifest stay preserved
+    // only when already configured by exact canonical path.
     const currentBootstrap = join(product, 'lib/guards/bootstrap.ts')
     const legacyBootstrap = join(product, 'lib/guards/bootstrap.mjs')
-    const ownedEntries = [currentBootstrap, join(product, 'extensions/mahiro-worker-activity.ts')]
+    const ownedEntries = [
+      currentBootstrap,
+      join(product, 'extensions/mahiro-worker-activity.ts'),
+      join(product, 'extensions/mahiro-orchestrator.ts'),
+      join(product, 'extensions/mahiro-fast.ts'),
+      join(product, 'extensions/mahiro-trim.ts'),
+    ]
     const normalizedExtensions: string[] = []
     for (const raw of explicitExtensions) {
       const entry = raw === legacyBootstrap ? currentBootstrap : raw

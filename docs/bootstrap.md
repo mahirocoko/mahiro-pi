@@ -13,7 +13,8 @@ pnpm install:profile
 three package roles, ordinary ABI2 memory selection, narrow feature-data authority
 and an absent-state RTK `off` default. The manifest is guards-first13:
 bootstrap, one Root guard,
-ten features and the rendering-only UI adapter. Worker activity is optional and
+ten features and the rendering-only UI adapter. Optional additive extensions
+(`mahiro-worker-activity`, `mahiro-orchestrator`, `mahiro-fast`, `mahiro-trim`) remain
 outside that default graph. No theme is automatically selected.
 
 Dependencies must already be installed. Permission/subagent package registrations
@@ -335,7 +336,13 @@ restrictions remain intact and are reported by surface name.
 
 Unrelated settings/package entries, explicit RTK `off`, subagent configuration,
 personal roles, existing Core/config/ledger/data and existing automatic-memory
-policy are preserved. Missing package-owned roles are created; identical bodies
+policy are preserved. Exact canonical `settings.json` `extensions` entries for
+the repository's four additive opt-in extensions
+(`extensions/mahiro-worker-activity.ts`, `extensions/mahiro-orchestrator.ts`,
+`extensions/mahiro-fast.ts`, `extensions/mahiro-trim.ts`) are preserved when
+already configured (never added or enabled by the installer), while filters,
+aliases, relative paths and other required-package extension overrides still
+refuse. Missing package-owned roles are created; identical bodies
 are no-op; differing bodies block rather than being overwritten, except the
 managed writer's supported model/thinking slots. Its canonical selected route
 survives ordinary upgrades; all other descriptor bytes remain fixed. New writer

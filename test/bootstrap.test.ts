@@ -686,6 +686,41 @@ test('owned upgrade rejects filtered/unsupported aliases, guard exclusions, syml
   })
 })
 
+test('owned upgrade preserves exact canonical opt-in extensions without auto-enabling or relaxing override checks', () => {
+  fixture((root, r) => {
+    r.components = { packages: true }
+    const settings = join(r.agentDir, 'settings.json')
+    const optIns = [
+      join(product, 'extensions/mahiro-worker-activity.ts'),
+      join(product, 'extensions/mahiro-orchestrator.ts'),
+      join(product, 'extensions/mahiro-fast.ts'),
+      join(product, 'extensions/mahiro-trim.ts'),
+    ]
+    const configured = [join(product, 'lib/guards/bootstrap.ts'), ...optIns]
+    put(settings, { packages: [product], extensions: [...configured, optIns[2]] })
+    const plan: BootstrapPlan = inspectBootstrap(r)
+    assert.deepEqual(JSON.parse(plan.changes.find((c) => c.path === settings)!.next).extensions, configured)
+    applyBootstrap(plan, plan.digest)
+    assert.deepEqual(parse(settings).extensions, configured)
+
+    put(settings, { packages: [product] })
+    const omittedPlan: BootstrapPlan = inspectBootstrap(r)
+    const nextWithoutExtensions = JSON.parse(omittedPlan.changes.find((c) => c.path === settings)!.next)
+    assert.equal(Object.hasOwn(nextWithoutExtensions, 'extensions'), false)
+
+    const alias = join(root, 'neutral-opt-in-owner')
+    symlinkSync(product, alias)
+    for (const entry of [
+      ...optIns.flatMap((optIn) => [`-${optIn}`, `+${optIn}`, `!${optIn}`, relative(r.agentDir, optIn)]),
+      join(alias, 'extensions/mahiro-fast.ts'),
+      join(product, 'extensions/mahiro-agent-memory.ts'),
+    ]) {
+      put(settings, { packages: [product], extensions: [entry] })
+      assert.throws(() => inspectBootstrap(r), /overrides/)
+    }
+  })
+})
+
 test('bootstrap Mods preflight rejects wrong dependency pins, missing patch ownership and reversed guard order', () => {
   const metadata = {
     dependencies: {
