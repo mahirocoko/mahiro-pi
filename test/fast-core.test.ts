@@ -164,10 +164,11 @@ describe('lib/fast/security', () => {
       symlinkSync(join(repo, '.env'), join(repo, 'src', 'link-env.ts'))
       symlinkSync(outside, join(repo, 'src', 'link-outside.ts'))
 
+      const privateDir = join(repo, 'private').replace(/\\/g, '/')
       const service = createMockPermissionsService((surface, value) => {
         if (surface === 'path_read' && value) {
           const normalized = value.replace(/\\/g, '/')
-          if (normalized.endsWith('/private') || normalized.includes('/private/')) {
+          if (normalized === privateDir || normalized.startsWith(`${privateDir}/`)) {
             return { state: 'deny', reason: 'private denied' }
           }
           if (normalized.endsWith('/no-oracle-secret.ts')) {
