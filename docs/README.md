@@ -48,6 +48,9 @@
 
 - [Development and release](development.md) — scoped fast/focused checks, explicit heavy release tiers,
   disposable fixture ownership, whole-state budget and source artifacts.
+- [v0.22.1 source release record](releases/0.22.1.md) — managed-memory `.git` metadata capacity hardening,
+  bare dream drain and writer diagnostics, and exact-canonical opt-in extension preservation during
+  profile installation.
 - [v0.22.0 source release record](releases/0.22.0.md) — opt-in `mahiro-fast` accelerator and check runner, GPT-6.1+ persistence advisory, skill-learning signal filtering and repo script/module cleanup.
 - [v0.21.1 source release record](releases/0.21.1.md) — show plain-text mahiro-skills status badges across both Pi TUI footer and T3 Code RPC, including 0-skill enabled repos.
 - [v0.21.0 source release record](releases/0.21.0.md) — plain-text RPC status labels on T3 Code, multi-skill worktree-aware skill learning, turn signals, load telemetry and profile-wide defaults.
