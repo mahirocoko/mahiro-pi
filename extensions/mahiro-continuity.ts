@@ -78,21 +78,6 @@ export function activateWith(pi: ExtensionAPI, config: IRuntimeConfig = {}) {
       },
     })
   }
-  pi.on('before_agent_start', async (_event, ctx) => {
-    try {
-      const result = await runtime.run('context', {}, lookup('recall_read'), ctx, ctx.signal)
-      return {
-        message: {
-          customType: 'mahiro-continuity-evidence',
-          content: JSON.stringify(result),
-          display: false,
-        },
-      }
-    } catch {
-      // Missing/unapproved data or guards must not prevent native conversation.
-      return undefined
-    }
-  })
   return runtime
 }
 export default function mahiroContinuity(pi: ExtensionAPI) {

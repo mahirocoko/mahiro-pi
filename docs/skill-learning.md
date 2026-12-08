@@ -117,13 +117,19 @@ immediate recovery successor) and settled-turn outcomes:
 
 - **Signal classes**:
   - `outdated_skill` — a loaded learned skill still encountered a non-transient
-    failure→recovery or a user correction.
+    same-tool/same-operation failure→recovery or a user correction.
   - `technique` — a non-transient failed step was followed by a distinct
-    successful recovery step.
+    successful recovery step of the same tool and operation (matching normalized
+    package-manager `run`/`exec`/`dlx` targets, `node` scripts/evals, `python`
+    `-m`/scripts, `bash` scripts/`-c`, or `tsx` scripts with fixed arguments,
+    failing closed on unknown flags, `python -c`, or absolute/redacted paths
+    rather than switching to an unrelated command or tool).
   - `correction` — an English or Thai procedural correction in the user prompt
     followed by successful workspace actions.
   Routine read-only search/lookup misses (`rg`, `grep`, `git grep`, `read`,
-  `find`, `ls`, etc.) and diagnostic read-only follow-ups are filtered out of
+  `find`, `ls`, etc.), compound lookup commands (`echo`/`printf` without
+  non-null output redirects or command/process substitutions such as `$(...)`,
+  `<(...)`, or `>(...)`), and diagnostic read-only follow-ups are filtered out of
   recovery detection so normal exploration does not produce false-positive hints.
 - **Modes**:
   - `off` — no step capture, signal notifications, or turn hints.

@@ -395,6 +395,45 @@ test('signals.ts distills work steps, redacts secrets, detects loads, and evalua
   assert.equal(rgStep?.summary, "rg -n 'class Foo'")
   assert.doesNotMatch(rgStep?.summary ?? '', /\$HOME|pingdotgg|\bp=/)
 
+  const compoundReadOnly = extractWorkStep(
+    {
+      toolName: 'bash',
+      isError: false,
+      input: { command: "printf '=== Search ===\\n' && rg -n foo src" },
+    },
+    catalogRoot,
+  )
+  assert.equal(compoundReadOnly?.readOnlyLookup, true)
+  const quotedEcho = extractWorkStep(
+    { toolName: 'bash', isError: false, input: { command: "echo '$(pnpm build)'" } },
+    catalogRoot,
+  )
+  assert.equal(quotedEcho?.readOnlyLookup, true)
+  const redirectedEcho = extractWorkStep(
+    { toolName: 'bash', isError: false, input: { command: 'echo hi > /tmp/out.txt' } },
+    catalogRoot,
+  )
+  assert.equal(redirectedEcho?.readOnlyLookup, undefined)
+  for (const subCmd of ['echo $(pnpm build)', 'echo "$(pnpm build)"']) {
+    const subStep = extractWorkStep(
+      { toolName: 'bash', isError: false, input: { command: subCmd } },
+      catalogRoot,
+    )
+    assert.equal(subStep?.readOnlyLookup, undefined)
+  }
+  const compoundAction = extractWorkStep(
+    {
+      toolName: 'bash',
+      isError: true,
+      input: { command: "printf '=== Build ===\\n' && pnpm check --bad-flag" },
+      content: [{ type: 'text', text: 'bad flag' }],
+    },
+    catalogRoot,
+  )
+  assert.equal(compoundAction?.readOnlyLookup, undefined)
+  assert.equal(compoundAction?.summary, 'pnpm check --bad-flag')
+  assert.equal(compoundAction?.operation, 'shell:pnpm:check')
+
   // detectSkillLoad handles skill, read, and read-only bash while skipping sed -i and errors
   assert.deepEqual(
     detectSkillLoad(
@@ -501,6 +540,49 @@ test('signals.ts distills work steps, redacts secrets, detects loads, and evalua
       { tool: 'bash', summary: 'pnpm test', failed: true, error: 'test failed' } as WorkStep,
       { tool: 'read', summary: 'read package.json', readOnlyLookup: true } as WorkStep,
     ],
+    [
+      extractWorkStep(
+        {
+          toolName: 'mcp__demo__interact',
+          isError: true,
+          input: {},
+          content: [{ type: 'text', text: 'element detached' }],
+        },
+        catalogRoot,
+      )!,
+      extractWorkStep({ toolName: 'codemode', isError: false, input: {} }, catalogRoot)!,
+    ],
+    [
+      extractWorkStep(
+        {
+          toolName: 'subagent',
+          isError: true,
+          input: { subagent_type: 'worker', description: 'scan failed' },
+          content: [{ type: 'text', text: 'failed' }],
+        },
+        catalogRoot,
+      )!,
+      extractWorkStep({ toolName: 'bash', isError: false, input: { command: 'pnpm check' } }, catalogRoot)!,
+    ],
+    [
+      extractWorkStep(
+        {
+          toolName: 'subagent',
+          isError: true,
+          input: { subagent_type: 'research', description: 'scan failed' },
+          content: [{ type: 'text', text: 'failed' }],
+        },
+        catalogRoot,
+      )!,
+      extractWorkStep(
+        { toolName: 'subagent', isError: false, input: { subagent_type: 'worker', description: 'patch ok' } },
+        catalogRoot,
+      )!,
+    ],
+    [
+      compoundAction!,
+      extractWorkStep({ toolName: 'bash', isError: false, input: { command: 'pnpm build' } }, catalogRoot)!,
+    ],
   ]) {
     assert.equal(
       evaluateTurnSignals({
@@ -514,26 +596,22 @@ test('signals.ts distills work steps, redacts secrets, detects loads, and evalua
     )
   }
 
-  // Real non-read-only tool failure -> recovery still produces a technique signal
-  const mcpRecovery = evaluateTurnSignals({
+  // Real same-tool + same-operation failure -> recovery produces a technique signal
+  const pnpmRecovery = evaluateTurnSignals({
     steps: [
+      compoundAction!,
       extractWorkStep(
-        {
-          toolName: 'mcp__demo__interact',
-          isError: true,
-          input: {},
-          content: [{ type: 'text', text: 'element detached' }],
-        },
+        { toolName: 'bash', isError: false, input: { command: 'pnpm --filter app check' } },
         catalogRoot,
       )!,
-      extractWorkStep({ toolName: 'codemode', isError: false, input: {} }, catalogRoot)!,
     ],
     userCorrected: false,
     loadedSkills: new Set(),
     activeSlugs: new Set(),
     seenFingerprints: new Set(),
   })
-  assert.equal(mcpRecovery?.kind, 'technique')
+  assert.equal(pnpmRecovery?.kind, 'technique')
+  assert.equal(pnpmRecovery?.evidenceSteps[0]?.operation, 'shell:pnpm:check')
   const bashRecovery = evaluateTurnSignals({
     steps: [
       extractWorkStep(
@@ -560,8 +638,8 @@ test('signals.ts distills work steps, redacts secrets, detects loads, and evalua
   // technique signal (create vs extend at cap)
   const tech = evaluateTurnSignals({
     steps: [
-      { tool: 'bash', summary: 'bash wrong-cmd', failed: true, error: 'bad flag' },
-      { tool: 'bash', summary: 'bash right-cmd' },
+      { tool: 'bash', summary: 'pnpm check --bad-flag', failed: true, error: 'bad flag' },
+      { tool: 'bash', summary: 'pnpm check' },
     ],
     userCorrected: false,
     loadedSkills: new Set(),
@@ -573,8 +651,8 @@ test('signals.ts distills work steps, redacts secrets, detects loads, and evalua
   assert.equal(
     evaluateTurnSignals({
       steps: [
-        { tool: 'bash', summary: 'bash wrong-cmd', failed: true, error: 'bad flag' },
-        { tool: 'bash', summary: 'bash right-cmd' },
+        { tool: 'bash', summary: 'pnpm check --bad-flag', failed: true, error: 'bad flag' },
+        { tool: 'bash', summary: 'pnpm check' },
       ],
       userCorrected: false,
       loadedSkills: new Set(),
@@ -589,8 +667,8 @@ test('signals.ts distills work steps, redacts secrets, detects loads, and evalua
   const outdated = evaluateTurnSignals({
     steps: [
       { tool: 'read', summary: 'read my-skill', loadedSkill: 'my-skill' },
-      { tool: 'bash', summary: 'bash broken-step', failed: true, error: 'exit 2' },
-      { tool: 'bash', summary: 'bash working-step' },
+      { tool: 'bash', summary: 'pnpm test --bad', failed: true, error: 'exit 2' },
+      { tool: 'bash', summary: 'pnpm test' },
     ],
     userCorrected: false,
     loadedSkills: new Set(['my-skill']),
@@ -604,8 +682,8 @@ test('signals.ts distills work steps, redacts secrets, detects loads, and evalua
     evaluateTurnSignals({
       steps: [
         { tool: 'read', summary: 'read my-skill', loadedSkill: 'my-skill' },
-        { tool: 'bash', summary: 'bash broken-step', failed: true, error: 'exit 2' },
-        { tool: 'bash', summary: 'bash working-step' },
+        { tool: 'bash', summary: 'pnpm test --bad', failed: true, error: 'exit 2' },
+        { tool: 'bash', summary: 'pnpm test' },
       ],
       userCorrected: false,
       loadedSkills: new Set(['my-skill']),
@@ -627,6 +705,921 @@ test('signals.ts distills work steps, redacts secrets, detects loads, and evalua
   })
   assert.equal(corr?.kind, 'correction')
   assert.equal(corr?.suggestedAction, 'create')
+
+  // Hardened redaction prevents host paths, config flags, and space-separated tokens from leaking in summary or operation
+  for (const [cmd, expectedOp] of [
+    ['docker --config /Users/alice/.docker/secret ps', 'shell:docker:ps'],
+    ['pnpm --config /Users/alice/private/rc check', 'shell:pnpm:check'],
+    ['npm --userconfig /Users/alice/.npmrc test', 'shell:npm:test'],
+    ['kubectl --token my_kube_secret_val get pods', 'shell:kubectl:get'],
+  ] as const) {
+    const step = extractWorkStep({ toolName: 'bash', isError: false, input: { command: cmd } }, catalogRoot)!
+    assert.equal(step.operation, expectedOp)
+    assert.doesNotMatch(step.summary, /\/Users|\/users|alice|\.npmrc|my_kube_secret_val|secret/)
+    assert.doesNotMatch(step.operation ?? '', /\/Users|\/users|alice|\.npmrc|my_kube_secret_val|secret/)
+  }
+  const kubectlStep = extractWorkStep(
+    { toolName: 'bash', isError: false, input: { command: 'kubectl --token my_kube_secret_val get pods' } },
+    catalogRoot,
+  )!
+  assert.match(kubectlStep.summary, /--token \[redacted\]/)
+
+  for (const cmd of [
+    'kubectl --unknown-flag secret_val get pods',
+    'node /Users/alice/private/secret.mjs',
+    '/Users/alice/private/custom-secret.sh arg',
+  ]) {
+    const step = extractWorkStep({ toolName: 'bash', isError: false, input: { command: cmd } }, catalogRoot)!
+    assert.equal(step.operation, undefined)
+    assert.doesNotMatch(step.summary, /\/Users|\/users|alice|custom-secret|secret\.mjs/)
+  }
+
+  assert.equal(
+    evaluateTurnSignals({
+      steps: [
+        extractWorkStep(
+          {
+            toolName: 'bash',
+            isError: true,
+            input: { command: 'node /Users/alice/private/secret.mjs' },
+            content: [{ type: 'text', text: 'exit 1' }],
+          },
+          catalogRoot,
+        )!,
+        extractWorkStep(
+          { toolName: 'bash', isError: false, input: { command: 'node /Users/alice/private/other.mjs' } },
+          catalogRoot,
+        )!,
+      ],
+      userCorrected: false,
+      loadedSkills: new Set(),
+      activeSlugs: new Set(),
+      seenFingerprints: new Set(),
+    }),
+    null,
+  )
+
+  // Package manager run/exec/dlx and npx match the underlying script/package instead of colliding on the verb
+  for (const [failedCmd, okCmd] of [
+    ['npm run lint', 'npm run build'],
+    ['pnpm run check', 'pnpm run build'],
+    ['pnpm exec tsc', 'pnpm exec biome'],
+    ['npx tsc', 'npx biome'],
+    ['node scripts/a.mjs', 'node scripts/b.mjs'],
+    ['python3 a.py', 'python3 b.py'],
+    ['python3 -c "a"', 'python3 -c "b"'],
+    ['bash -c foo', 'bash -c bar'],
+  ] as const) {
+    assert.equal(
+      evaluateTurnSignals({
+        steps: [
+          extractWorkStep(
+            {
+              toolName: 'bash',
+              isError: true,
+              input: { command: failedCmd },
+              content: [{ type: 'text', text: 'exit 1' }],
+            },
+            catalogRoot,
+          )!,
+          extractWorkStep({ toolName: 'bash', isError: false, input: { command: okCmd } }, catalogRoot)!,
+        ],
+        userCorrected: false,
+        loadedSkills: new Set(),
+        activeSlugs: new Set(),
+        seenFingerprints: new Set(),
+      }),
+      null,
+    )
+  }
+
+  for (const [failedCmd, okCmd, expectedOp] of [
+    ['pnpm run check --bad', 'pnpm check', 'shell:pnpm:check'],
+    ['npm run test --bad', 'npm test', 'shell:npm:test'],
+    ['node scripts/a.mjs --bad', 'node scripts/a.mjs', 'shell:node:script:scripts/a.mjs'],
+    ['python3 -m pytest -k foo', 'python3 -m pytest', 'shell:python3:m:pytest'],
+    ['bash -c "pnpm check --bad"', 'bash -c "pnpm check"', 'shell:pnpm:check'],
+  ] as const) {
+    const signal = evaluateTurnSignals({
+      steps: [
+        extractWorkStep(
+          {
+            toolName: 'bash',
+            isError: true,
+            input: { command: failedCmd },
+            content: [{ type: 'text', text: 'exit 1' }],
+          },
+          catalogRoot,
+        )!,
+        extractWorkStep({ toolName: 'bash', isError: false, input: { command: okCmd } }, catalogRoot)!,
+      ],
+      userCorrected: false,
+      loadedSkills: new Set(),
+      activeSlugs: new Set(),
+      seenFingerprints: new Set(),
+    })
+    assert.equal(signal?.kind, 'technique')
+    assert.equal(signal?.evidenceSteps[0]?.operation, expectedOp)
+  }
+
+  const scriptWithEvalArg = extractWorkStep(
+    { toolName: 'bash', isError: false, input: { command: 'node scripts/foo.mjs --eval' } },
+    catalogRoot,
+  )!
+  assert.equal(scriptWithEvalArg.operation, 'shell:node:script:scripts/foo.mjs')
+
+  // Process substitution excludes read-only lookup classification while quoted string literal stays read-only
+  const procSubStep = extractWorkStep(
+    { toolName: 'bash', isError: false, input: { command: 'cat <(pnpm build)' } },
+    catalogRoot,
+  )!
+  assert.equal(procSubStep.readOnlyLookup, undefined)
+  assert.equal(procSubStep.operation, undefined)
+  const quotedProcSubStep = extractWorkStep(
+    { toolName: 'bash', isError: false, input: { command: "echo '<(pnpm build)'" } },
+    catalogRoot,
+  )!
+  assert.equal(quotedProcSubStep.readOnlyLookup, true)
+
+  // Pass 2 redaction: redact before truncation, handle escaped quotes, compound flags, Basic auth, curl -u, URIs, and attached/quoted paths
+  const longFlagSecret = extractWorkStep(
+    {
+      toolName: 'bash',
+      isError: false,
+      input: {
+        command:
+          'cli --password="my very long secret password with spaces that exceeds sixty four characters easily"',
+      },
+    },
+    catalogRoot,
+  )!
+  assert.doesNotMatch(longFlagSecret.summary, /very|long|secret|password|exceeds|easily/)
+  assert.match(longFlagSecret.summary, /\[redacted\]/)
+
+  const longEnvSecret = extractWorkStep(
+    {
+      toolName: 'bash',
+      isError: false,
+      input: {
+        command:
+          'API_KEY="my very long secret value with spaces that exceeds sixty four characters easily" cli run',
+      },
+    },
+    catalogRoot,
+  )!
+  assert.doesNotMatch(longEnvSecret.summary, /very|long|secret|value|exceeds|easily/)
+
+  const escapedQuoteStep = extractWorkStep(
+    {
+      toolName: 'bash',
+      isError: false,
+      input: { command: 'cli --token "secret with \\"escaped\\" quote and trailing words"' },
+    },
+    catalogRoot,
+  )!
+  assert.doesNotMatch(escapedQuoteStep.summary, /secret|escaped|quote|trailing/)
+  assert.match(escapedQuoteStep.summary, /--token \[redacted\]/)
+
+  for (const flag of [
+    '--api-token',
+    '--github-token',
+    '--secret-key',
+    '--db-password',
+    '--refresh-token',
+    '--private-key',
+  ]) {
+    const cmdStep = extractWorkStep(
+      { toolName: 'bash', isError: false, input: { command: `cli ${flag} supersecret123` } },
+      catalogRoot,
+    )!
+    assert.doesNotMatch(cmdStep.summary, /supersecret123/)
+  }
+
+  const subagentFlagStep = extractWorkStep(
+    {
+      toolName: 'subagent',
+      isError: false,
+      input: { subagent_type: 'worker', description: 'deploy with --api-token supersecret123' },
+    },
+    catalogRoot,
+  )!
+  assert.doesNotMatch(subagentFlagStep.summary, /supersecret123/)
+  assert.match(subagentFlagStep.summary, /--api-token \[redacted\]/)
+
+  for (const kv of [
+    'cli --secret_key=supersecret123',
+    'cli --private-key=supersecret123',
+    'cli --bearer=supersecret123',
+    'cli --auth=supersecret123',
+    'curl -H "Authorization: Basic dXNlcjpwYXNz"',
+    'curl -u admin:supersecret123 https://api.example.com',
+    'psql postgres://admin:supersecret123@db.internal:5432/prod',
+    'redis-cli -u redis://:supersecret123@cache.internal:6379',
+  ]) {
+    const step = extractWorkStep({ toolName: 'bash', isError: false, input: { command: kv } }, catalogRoot)!
+    assert.doesNotMatch(step.summary, /supersecret123|dXNlcjpwYXNz|db\.internal|cache\.internal/)
+  }
+  assert.equal(redactSignalText('Basic testing passed'), 'Basic testing passed')
+  assert.equal(
+    redactSignalText(redactSignalText('curl -H "Authorization: Basic dXNlcjpwYXNz" -u admin:supersecret123')),
+    redactSignalText('curl -H "Authorization: Basic dXNlcjpwYXNz" -u admin:supersecret123'),
+  )
+
+  for (const attachedPathCmd of [
+    'git -C/Users/alice/private/repo status',
+    'pnpm -C/Users/alice/private/app check',
+    'git -C "/Users/alice/My Private Folder/secret-repo" status',
+    'curl -d @/Users/alice/private/secret.json https://api.example.com',
+    'echo hi >/Users/alice/private/out.txt',
+    'cat </Users/alice/private/secret.txt',
+    "bash -c 'FOO=1;/Users/alice/private/secret.sh'",
+    'open file:///Users/alice/private/secret.html',
+  ]) {
+    const step = extractWorkStep(
+      { toolName: 'bash', isError: false, input: { command: attachedPathCmd } },
+      catalogRoot,
+    )!
+    assert.doesNotMatch(
+      step.summary,
+      /\/Users|alice|private|My Private Folder|secret-repo|secret\.json|secret\.txt|secret\.sh|secret\.html|out\.txt/,
+    )
+  }
+
+  // Pass 2 fail-closed preservation: truncated summary never reverses missing operation or non-readOnlyLookup
+  assert.equal(
+    evaluateTurnSignals({
+      steps: [
+        extractWorkStep(
+          {
+            toolName: 'bash',
+            isError: true,
+            input: { command: 'pnpm check --a --b $(failing_cmd)' },
+            content: [{ type: 'text', text: 'exit 1' }],
+          },
+          catalogRoot,
+        )!,
+        extractWorkStep(
+          { toolName: 'bash', isError: false, input: { command: 'pnpm check --a --c' } },
+          catalogRoot,
+        )!,
+      ],
+      userCorrected: false,
+      loadedSkills: new Set(),
+      activeSlugs: new Set(),
+      seenFingerprints: new Set(),
+    }),
+    null,
+  )
+  assert.equal(
+    evaluateTurnSignals({
+      steps: [
+        extractWorkStep(
+          {
+            toolName: 'bash',
+            isError: true,
+            input: {
+              command: 'bash -c "pnpm check --flag-one-very-long-argument-to-push-past-60-chars $(bad)"',
+            },
+            content: [{ type: 'text', text: 'exit 1' }],
+          },
+          catalogRoot,
+        )!,
+        extractWorkStep(
+          { toolName: 'bash', isError: false, input: { command: 'bash -c "pnpm check"' } },
+          catalogRoot,
+        )!,
+      ],
+      userCorrected: false,
+      loadedSkills: new Set(),
+      activeSlugs: new Set(),
+      seenFingerprints: new Set(),
+    }),
+    null,
+  )
+
+  for (const failedNonReadOnlyCmd of ['cat a b c <(failing_cmd)', 'echo a b c >/tmp/out.txt']) {
+    const failedStep = extractWorkStep(
+      {
+        toolName: 'bash',
+        isError: true,
+        input: { command: failedNonReadOnlyCmd },
+        content: [{ type: 'text', text: 'exit 1' }],
+      },
+      catalogRoot,
+    )!
+    assert.equal(failedStep.readOnlyLookup, undefined)
+    const stepsWithTrailingReads: WorkStep[] = [
+      failedStep,
+      extractWorkStep({ toolName: 'bash', isError: false, input: { command: 'pnpm check' } }, catalogRoot)!,
+      ...Array.from({ length: 80 }, (_, idx) => ({
+        tool: 'read',
+        summary: `read file-${idx}.ts`,
+        readOnlyLookup: true as const,
+      })),
+    ]
+    const retained = trimWorkSteps(stepsWithTrailingReads, 10)
+    assert.equal(retained.includes(failedStep), true)
+  }
+
+  // Non-blocking parser refinements: yarn workspace, node --inspect, and rg >&2
+  assert.equal(
+    evaluateTurnSignals({
+      steps: [
+        extractWorkStep(
+          {
+            toolName: 'bash',
+            isError: true,
+            input: { command: 'yarn workspace app lint' },
+            content: [{ type: 'text', text: 'lint failed' }],
+          },
+          catalogRoot,
+        )!,
+        extractWorkStep(
+          { toolName: 'bash', isError: false, input: { command: 'yarn workspace app build' } },
+          catalogRoot,
+        )!,
+      ],
+      userCorrected: false,
+      loadedSkills: new Set(),
+      activeSlugs: new Set(),
+      seenFingerprints: new Set(),
+    }),
+    null,
+  )
+  const yarnWsSignal = evaluateTurnSignals({
+    steps: [
+      extractWorkStep(
+        {
+          toolName: 'bash',
+          isError: true,
+          input: { command: 'yarn workspace app run lint --bad' },
+          content: [{ type: 'text', text: 'lint failed' }],
+        },
+        catalogRoot,
+      )!,
+      extractWorkStep(
+        { toolName: 'bash', isError: false, input: { command: 'yarn workspace app lint' } },
+        catalogRoot,
+      )!,
+    ],
+    userCorrected: false,
+    loadedSkills: new Set(),
+    activeSlugs: new Set(),
+    seenFingerprints: new Set(),
+  })
+  assert.equal(yarnWsSignal?.kind, 'technique')
+  assert.equal(yarnWsSignal?.evidenceSteps[0]?.operation, 'shell:yarn:lint')
+
+  assert.equal(
+    extractWorkStep(
+      { toolName: 'bash', isError: false, input: { command: 'node --inspect scripts/a.mjs' } },
+      catalogRoot,
+    )?.operation,
+    'shell:node:script:scripts/a.mjs',
+  )
+  assert.equal(
+    extractWorkStep(
+      { toolName: 'bash', isError: false, input: { command: 'node --inspect-brk=9229 scripts/a.mjs' } },
+      catalogRoot,
+    )?.operation,
+    'shell:node:script:scripts/a.mjs',
+  )
+  assert.equal(
+    extractWorkStep({ toolName: 'bash', isError: false, input: { command: 'rg foo >&2' } }, catalogRoot)
+      ?.readOnlyLookup,
+    true,
+  )
+
+  // Pass 3 hardening: B1-1 boolean-flag shift & --use-bearer word-boundary
+  const noAuthToken = extractWorkStep(
+    { toolName: 'bash', isError: false, input: { command: 'cli --no-auth --token supersecret123' } },
+    catalogRoot,
+  )!
+  assert.doesNotMatch(noAuthToken.summary, /supersecret123/)
+  assert.match(noAuthToken.summary, /--no-auth --token \[redacted\]/)
+
+  const skipAuthPassword = extractWorkStep(
+    { toolName: 'bash', isError: false, input: { command: 'cli --skip-auth --password supersecret123' } },
+    catalogRoot,
+  )!
+  assert.doesNotMatch(skipAuthPassword.summary, /supersecret123/)
+  assert.match(skipAuthPassword.summary, /--skip-auth --password \[redacted\]/)
+
+  const useBearerApiKey = extractWorkStep(
+    { toolName: 'bash', isError: false, input: { command: 'cli --use-bearer --api-key supersecret123' } },
+    catalogRoot,
+  )!
+  assert.doesNotMatch(useBearerApiKey.summary, /supersecret123|--use-Bearer/)
+  assert.match(useBearerApiKey.summary, /--use-bearer --api-key \[redacted\]/)
+
+  assert.match(redactSignalText('cli --auth -- --token supersecret123'), /--auth -- --token \[redacted\]/)
+  assert.equal(redactSignalText('cli --no-auth deploy'), 'cli --no-auth deploy')
+
+  for (const [cmd, expectedPattern] of [
+    ['cli --auth --token supersecret123', /^cli --auth --token \[redacted\]$/],
+    ['cli --auth -token supersecret123', /^cli --auth -token \[redacted\]$/],
+    ['cli -- --token supersecret123', /^cli -- --token \[redacted\]$/],
+    ['cli --auth -- --token supersecret123', /^cli --auth -- --token$/],
+    ['cli --no-auth deploy', /^cli --no-auth deploy$/],
+  ] as const) {
+    const step = extractWorkStep({ toolName: 'bash', isError: false, input: { command: cmd } }, catalogRoot)!
+    assert.doesNotMatch(step.summary, /supersecret123/)
+    assert.match(step.summary, expectedPattern)
+  }
+
+  // Pass 3 hardening: B1-2 bash -c escaped quotes in summary and operation + fail-closed cousins
+  const bashEnvEscaped = extractWorkStep(
+    {
+      toolName: 'bash',
+      isError: false,
+      input: { command: 'bash -c "API_KEY=\\"my secret with spaces\\" pnpm deploy"' },
+    },
+    catalogRoot,
+  )!
+  assert.equal(bashEnvEscaped.operation, 'shell:pnpm:deploy')
+  assert.doesNotMatch(bashEnvEscaped.summary, /my|secret|with|spaces/)
+  assert.match(bashEnvEscaped.summary, /pnpm deploy/)
+
+  const bashTokenEscaped = extractWorkStep(
+    {
+      toolName: 'bash',
+      isError: false,
+      input: { command: 'bash -c "cli --token \\"my secret with spaces\\" && echo ok"' },
+    },
+    catalogRoot,
+  )!
+  assert.equal(bashTokenEscaped.operation, 'shell:cli')
+  assert.match(bashTokenEscaped.summary, /--token \[redacted\]/)
+  assert.doesNotMatch(bashTokenEscaped.summary, /my|secret|with|spaces/)
+
+  const bashUnclosed = extractWorkStep(
+    {
+      toolName: 'bash',
+      isError: false,
+      input: { command: 'bash -c "API_KEY=\\"unclosed secret pnpm deploy"' },
+    },
+    catalogRoot,
+  )!
+  assert.equal(bashUnclosed.operation, undefined)
+  assert.doesNotMatch(bashUnclosed.summary, /unclosed|secret/)
+
+  const bashEscapedSingle = extractWorkStep(
+    {
+      toolName: 'bash',
+      isError: false,
+      input: { command: String.raw`bash -c "API_KEY=\\'my secret word\\' pnpm deploy"` },
+    },
+    catalogRoot,
+  )!
+  assert.equal(bashEscapedSingle.operation, undefined)
+
+  const bashEscapedCmdSub = extractWorkStep(
+    {
+      toolName: 'bash',
+      isError: false,
+      input: { command: String.raw`bash -c "pnpm check \$(bad)"` },
+    },
+    catalogRoot,
+  )!
+  assert.equal(bashEscapedCmdSub.operation, undefined)
+
+  // Pass 3 hardening: B1-3 JSON-quoted & escaped-JSON keys
+  const jsonPayloadCmd = extractWorkStep(
+    {
+      toolName: 'bash',
+      isError: false,
+      input: {
+        command: 'curl -d \'{"api_key":"supersecret123","password":"hunter2"}\' https://api.example.com',
+      },
+    },
+    catalogRoot,
+  )!
+  assert.doesNotMatch(jsonPayloadCmd.summary, /supersecret123|hunter2|api\.example\.com/)
+
+  const jsonErrorText = redactSignalText(
+    '{"error":"unauthorized","token":"supersecret123","api_key":"key999"}',
+  )
+  assert.match(jsonErrorText, /"error":"unauthorized"/)
+  assert.doesNotMatch(jsonErrorText, /supersecret123|key999/)
+
+  const escapedJsonCmd = extractWorkStep(
+    {
+      toolName: 'bash',
+      isError: false,
+      input: {
+        command: String.raw`curl -d "{\"api_key\":\"supersecret123\",\"accessToken\":\"tok999\"}" https://api.example.com`,
+      },
+    },
+    catalogRoot,
+  )!
+  assert.doesNotMatch(escapedJsonCmd.summary, /supersecret123|tok999|api\.example\.com/)
+
+  // Pass 3 hardening: B1-4 query params on non-HTTP URIs, quoted attached/flag= paths, quoted --flag=val, Cookie headers
+  for (const queryCmd of [
+    'wscat -c wss://api.example.com/ws?token=supersecret123',
+    'psql postgres://db.internal:5432/prod?password=supersecret123',
+  ]) {
+    const step = extractWorkStep(
+      { toolName: 'bash', isError: false, input: { command: queryCmd } },
+      catalogRoot,
+    )!
+    assert.doesNotMatch(step.summary, /supersecret123/)
+  }
+
+  for (const quotedPathCmd of [
+    'git "-C/Users/alice/My Private Folder/repo" status',
+    'git "--git-dir=/Users/alice/My Private Folder/repo" status',
+    "git '--work-tree=/Users/alice/My Private Folder/repo' status",
+  ]) {
+    const step = extractWorkStep(
+      { toolName: 'bash', isError: false, input: { command: quotedPathCmd } },
+      catalogRoot,
+    )!
+    assert.doesNotMatch(step.summary, /\/Users|alice|My Private Folder|repo/)
+  }
+
+  for (const quotedFlagKv of [
+    'cli "--password=my secret with spaces"',
+    "cli '--api-token=my secret with spaces'",
+    String.raw`bash -c "cli \"--password=my secret with spaces\""`,
+  ]) {
+    const step = extractWorkStep(
+      { toolName: 'bash', isError: false, input: { command: quotedFlagKv } },
+      catalogRoot,
+    )!
+    assert.doesNotMatch(step.summary, /my|secret|with|spaces|password|api-token/)
+  }
+
+  for (const cookieCmd of [
+    'curl -H "Cookie: theme=dark; sid=supersecret123" https://api.example.com',
+    'curl -H "Set-Cookie: sid=supersecret123; HttpOnly" https://api.example.com',
+    String.raw`bash -c "curl -H \"Cookie: theme=dark; sid=supersecret123\" https://api.example.com"`,
+  ]) {
+    const step = extractWorkStep(
+      { toolName: 'bash', isError: false, input: { command: cookieCmd } },
+      catalogRoot,
+    )!
+    assert.doesNotMatch(step.summary, /theme|dark|sid|supersecret123|HttpOnly|api\.example\.com/)
+  }
+
+  // Pass 3 non-blocking fixes: backslash-escaped spaces in paths, quoted credential/query URIs, multiline PEM, redirect append
+  for (const escapedPathCmd of [
+    String.raw`cat /Users/alice/My\ Private\ Folder/secret.txt`,
+    String.raw`open file:///Users/alice/My\ Private\ Folder/secret.html`,
+  ]) {
+    const step = extractWorkStep(
+      { toolName: 'bash', isError: false, input: { command: escapedPathCmd } },
+      catalogRoot,
+    )!
+    assert.doesNotMatch(step.summary, /\/Users|alice|My|Private|Folder|secret/)
+  }
+
+  for (const quotedUriCmd of [
+    'psql "postgres://admin:my secret@db.internal:5432/prod"',
+    'psql "postgres://db.internal:5432/prod?password=my secret"',
+  ]) {
+    const step = extractWorkStep(
+      { toolName: 'bash', isError: false, input: { command: quotedUriCmd } },
+      catalogRoot,
+    )!
+    assert.doesNotMatch(step.summary, /admin|my|secret|db\.internal|password/)
+  }
+
+  const multilinePem = redactSignalText(
+    'err\n-----BEGIN RSA PRIVATE KEY-----\nMIIEsupersecretbody\nline2==\n-----END RSA PRIVATE KEY-----\ndone',
+  )
+  assert.match(multilinePem, /err \[redacted-key\] done/)
+  assert.doesNotMatch(multilinePem, /MIIE|supersecretbody|line2|END RSA/)
+
+  assert.equal(
+    extractWorkStep(
+      { toolName: 'bash', isError: false, input: { command: 'rg foo 2>>/dev/null' } },
+      catalogRoot,
+    )?.readOnlyLookup,
+    true,
+  )
+  assert.equal(
+    extractWorkStep(
+      { toolName: 'bash', isError: false, input: { command: String.raw`rg foo \>>/tmp/out.txt` } },
+      catalogRoot,
+    )?.readOnlyLookup,
+    undefined,
+  )
+  assert.equal(
+    extractWorkStep({ toolName: 'bash', isError: false, input: { command: 'rg foo 2>>&1' } }, catalogRoot)
+      ?.readOnlyLookup,
+    undefined,
+  )
+
+  // Pass 4 hardening: B3-1..B3-6 & non-blocking parity/classification fixes
+  for (const redosInput of [
+    'a-'.repeat(10000),
+    'a://'.repeat(5000),
+    '(-u'.repeat(5000),
+    '(--user='.repeat(5000),
+    '(-u '.repeat(5000),
+    '-u "\\'.repeat(5000),
+    ' "-u\\'.repeat(5000),
+    'X-'.repeat(10000),
+    String.raw`-u \'`.repeat(5000),
+    String.raw`(-u \'`.repeat(5000),
+    String.raw`--user=\'`.repeat(5000),
+  ]) {
+    const start = performance.now()
+    redactSignalText(redosInput)
+    const elapsedMs = performance.now() - start
+    assert.ok(elapsedMs < 100, `ReDoS check exceeded 100ms (${elapsedMs.toFixed(1)}ms)`)
+  }
+
+  for (const [cmd, forbidden, required] of [
+    ['cli --authorization Bearer mysecret123', /mysecret123/, /--authorization \[redacted\]/],
+    ['cli --token Bearer mysecret123', /mysecret123/, /--token \[redacted\]/],
+    ['cli --auth Basic dXNlcjpwYXNz', /dXNlcjpwYXNz/, /--auth \[redacted\]/],
+    ['cli --auth Basic shortpass', /shortpass/, /--auth \[redacted\]/],
+    ['cli --authorization Token mysecret123', /mysecret123/, /--authorization \[redacted\]/],
+    ['cli --auth Basic --verbose', /^$/i, /--verbose/],
+  ] as const) {
+    const step = extractWorkStep({ toolName: 'bash', isError: false, input: { command: cmd } }, catalogRoot)!
+    assert.doesNotMatch(step.summary, forbidden)
+    assert.match(step.summary, required)
+  }
+
+  for (const quotedFlagUri of [
+    'psql "--dbname=postgres://admin:my secret@db.internal:5432/prod"',
+    "psql '--dbname=postgres://admin:my secret@db.internal:5432/prod'",
+    'cli "DATABASE_URL=postgres://admin:my secret@db.internal:5432/prod"',
+    String.raw`bash -c "cli \"--flag=postgres://admin:my secret@db.internal:5432/prod\""`,
+    'curl "--url=https://api.example.com/v1?sig=my secret"',
+    'wscat "--connect=wss://api.example.com/ws?q=my secret"',
+    String.raw`psql postgres://admin:my\ secret@db.internal:5432/prod`,
+  ]) {
+    const redacted = redactSignalText(quotedFlagUri)
+    assert.doesNotMatch(redacted, /admin|my|secret|db\.internal|api\.example\.com|sig=/)
+    assert.match(redacted, /\[url\]/)
+  }
+
+  assert.equal(
+    redactSignalText(String.raw`bash -c "cli \"https://api.example.com/a\" && pnpm deploy"`),
+    String.raw`bash -c "cli \"[url]\" && pnpm deploy"`,
+  )
+  assert.equal(
+    redactSignalText(
+      String.raw`bash -c "psql \"postgres://admin:my secret@db.internal:5432/prod\" && pnpm deploy"`,
+    ),
+    String.raw`bash -c "psql \"[url]\" && pnpm deploy"`,
+  )
+  assert.equal(
+    redactSignalText(String.raw`bash -c "git \"-C/Users/alice/My Private/repo\" status"`),
+    String.raw`bash -c "git \"-C[path]\" status"`,
+  )
+
+  for (const [headerInput, forbidden, required] of [
+    [
+      "Response header Cookie: a='b'; sid=supersecret123",
+      /'b'|sid|supersecret123/,
+      /^Response header \[redacted\]$/,
+    ],
+    [
+      'Response header Cookie: a="b"; sid=supersecret123',
+      /"b"|sid|supersecret123/,
+      /^Response header \[redacted\]$/,
+    ],
+    [
+      'Response header Authorization: Custom "tok1" supersecret123',
+      /Custom|tok1|supersecret123/,
+      /^Response header \[redacted\]$/,
+    ],
+    [
+      'Response header X-My-Api-Key: foo"bar"supersecret123',
+      /foo|bar|supersecret123/,
+      /^Response header \[redacted\]$/,
+    ],
+    ['Response header Authorization: 1|supersecret123', /supersecret123/, /^Response header \[redacted\]$/],
+    [
+      'curl -H "Cookie: a=\'b\'; sid=supersecret123" && pnpm deploy',
+      /supersecret123|sid=|'b'/,
+      /"\[redacted\]" && pnpm deploy/,
+    ],
+    [
+      String.raw`bash -c "curl -H \"Cookie: a='b'; sid=supersecret123\" && pnpm deploy"`,
+      /supersecret123|sid=|'b'/,
+      /\\"\[redacted\]\\" && pnpm deploy/,
+    ],
+  ] as const) {
+    const redacted = redactSignalText(headerInput)
+    assert.doesNotMatch(redacted, forbidden)
+    assert.match(redacted, required)
+  }
+
+  for (const failClosedCmd of [
+    'FOO="$(pnpm build)" && echo ok',
+    'cd $(pnpm build) && echo ok',
+    'export FOO="$(pnpm build)" && echo ok',
+    'cd /tmp >/tmp/out.txt && echo ok',
+    'FOO=1>/tmp/out.txt && echo ok',
+    'FOO="$(pnpm build)" && pnpm check',
+    'env -S "pnpm build" && echo ok',
+  ]) {
+    const step = extractWorkStep(
+      { toolName: 'bash', isError: false, input: { command: failClosedCmd } },
+      catalogRoot,
+    )!
+    assert.equal(step.readOnlyLookup, undefined, failClosedCmd)
+    assert.equal(step.operation, undefined, failClosedCmd)
+  }
+
+  const bashInlineEnvFail = extractWorkStep(
+    {
+      toolName: 'bash',
+      isError: true,
+      input: { command: 'bash -c "API_KEY=my_secret pnpm deploy --bad"' },
+      content: [{ type: 'text', text: 'deploy failed' }],
+    },
+    catalogRoot,
+  )!
+  const bashInlineEnvOk = extractWorkStep(
+    {
+      toolName: 'bash',
+      isError: false,
+      input: { command: 'bash -c "API_KEY=my_secret pnpm deploy --good"' },
+    },
+    catalogRoot,
+  )!
+  assert.doesNotMatch(bashInlineEnvFail.summary, /my_secret/)
+  assert.doesNotMatch(bashInlineEnvOk.summary, /my_secret/)
+  assert.notEqual(bashInlineEnvFail.summary, bashInlineEnvOk.summary)
+  const bashInlineEnvSignal = evaluateTurnSignals({
+    steps: [bashInlineEnvFail, bashInlineEnvOk],
+    userCorrected: false,
+    loadedSkills: new Set(),
+    activeSlugs: new Set(),
+    seenFingerprints: new Set(),
+  })
+  assert.equal(bashInlineEnvSignal?.kind, 'technique')
+  assert.equal(bashInlineEnvSignal?.evidenceSteps[0]?.operation, 'shell:pnpm:deploy')
+
+  assert.doesNotMatch(redactSignalText('cli "API_KEY=my secret with spaces"'), /my|secret|with|spaces/)
+
+  for (const nonReadOnlyCmd of [
+    'find . -delete',
+    'find . -exec rm -rf {} +',
+    'git diff --output=/tmp/out.txt',
+    'git -c core.sshCommand=evil status',
+  ]) {
+    assert.equal(
+      extractWorkStep({ toolName: 'bash', isError: false, input: { command: nonReadOnlyCmd } }, catalogRoot)
+        ?.readOnlyLookup,
+      undefined,
+      nonReadOnlyCmd,
+    )
+  }
+  for (const readOnlyCmd of ["find . -name '*.ts'", 'rg foo >/dev/null', 'rg foo &>/dev/null']) {
+    assert.equal(
+      extractWorkStep({ toolName: 'bash', isError: false, input: { command: readOnlyCmd } }, catalogRoot)
+        ?.readOnlyLookup,
+      true,
+      readOnlyCmd,
+    )
+  }
+  assert.equal(
+    extractWorkStep(
+      { toolName: 'bash', isError: false, input: { command: 'bunx --bun vitest' } },
+      catalogRoot,
+    )?.operation,
+    'shell:bunx:vitest',
+  )
+
+  // Pass 5 hardening: B4-1..B4-3 & NB-1..NB-3
+  for (const [cmd, expectedOp] of [
+    ['ls & rm -rf /tmp/x', 'shell:rm'],
+    ['rg foo & pnpm build', 'shell:pnpm:build'],
+    ['echo hi 2>/dev/null&touch /tmp/x', 'shell:touch'],
+    ['cd /tmp & rm -rf /tmp/x && ls', 'shell:rm'],
+    ['cd /tmp & pnpm build', 'shell:pnpm:build'],
+    ['ls |& rm -rf /tmp/x', 'shell:rm'],
+    [String.raw`echo \>&rm -rf /tmp/x`, 'shell:rm'],
+    ['echo hi 2>&1 & rm -rf /tmp/x', 'shell:rm'],
+    ['echo hi 2>&1&rm -rf /tmp/x', 'shell:rm'],
+    ['command rm -rf /tmp/x', 'shell:rm'],
+    ['command pnpm build', 'shell:pnpm:build'],
+    ['command -- pnpm build', 'shell:pnpm:build'],
+    ['command -p rm -rf /tmp/x', 'shell:rm'],
+    ['command -x rm', undefined],
+    ['command -v', undefined],
+    ['command env -S "pnpm build"', undefined],
+    [String.raw`\command rm -rf /tmp/x`, 'shell:rm'],
+  ] as const) {
+    const step = extractWorkStep({ toolName: 'bash', isError: false, input: { command: cmd } }, catalogRoot)!
+    assert.equal(step.readOnlyLookup, undefined, cmd)
+    assert.equal(step.operation, expectedOp, cmd)
+  }
+
+  for (const cmd of [
+    'fd -e tmp -x rm',
+    'fd --exec rm {}',
+    'fd -X rm',
+    'fd --exec-batch rm',
+    'fd -Hx rm',
+    'fd --exec=rm',
+    'fd --exec-batch=rm',
+    'git --exec-path /tmp/evil status',
+    'rg --pre ./evil.sh foo',
+    'rg --pre=./evil.sh foo',
+    'tree -o /tmp/out.txt',
+    'less -o /tmp/out.txt file.txt',
+    'less --log-file=/tmp/out.txt file.txt',
+    String.raw`find . \-delete`,
+    'find . "-""delete"',
+    String.raw`fd \-x rm`,
+    String.raw`rg \--pre ./evil.sh foo`,
+    "'FOO=1' && ls",
+  ]) {
+    const step = extractWorkStep({ toolName: 'bash', isError: false, input: { command: cmd } }, catalogRoot)!
+    assert.equal(step.readOnlyLookup, undefined, cmd)
+    assert.equal(step.operation, undefined, cmd)
+  }
+
+  for (const nonReadOnlyGitCmd of [
+    'git --exec-path=/tmp/evil status',
+    'git --config-env=foo=BAR status',
+    'git grep -O vim foo',
+    'git grep --open-files-in-pager=sh foo',
+    String.raw`git diff \--output=/tmp/out`,
+    'git diff "--""output=/tmp/out"',
+  ]) {
+    const step = extractWorkStep(
+      { toolName: 'bash', isError: false, input: { command: nonReadOnlyGitCmd } },
+      catalogRoot,
+    )!
+    assert.equal(step.readOnlyLookup, undefined, nonReadOnlyGitCmd)
+  }
+
+  for (const readOnlyCmd of [
+    'echo hi 2>&1',
+    'ls |& cat',
+    'rg foo &>/dev/null',
+    'command -v node',
+    'command -pv git',
+    'command -V ls',
+    'command -p -v node',
+    'command -v -- node',
+    'command ls',
+    'fd -e ts src',
+    'fd --extension ts src',
+    'fd -- -x',
+    'git -C repo status',
+    'git -P --no-optional-locks status',
+    'git --git-dir=.git --work-tree=. diff --stat',
+    'git grep -n foo',
+    'rg --pretty foo',
+    'tree -L 2 src',
+    'less -R file.txt',
+  ]) {
+    const step = extractWorkStep(
+      { toolName: 'bash', isError: false, input: { command: readOnlyCmd } },
+      catalogRoot,
+    )!
+    assert.equal(step.readOnlyLookup, true, readOnlyCmd)
+    assert.equal(step.operation, undefined, readOnlyCmd)
+  }
+
+  for (const curlEscSingleCmd of [
+    String.raw`bash -c "curl -u \'alice:supersecret123\' https://api.example.com"`,
+    String.raw`bash -c "curl --user=\'alice:supersecret123\' https://api.example.com"`,
+    String.raw`bash -c "curl -u\'alice:supersecret123\' https://api.example.com"`,
+  ]) {
+    const step = extractWorkStep(
+      { toolName: 'bash', isError: false, input: { command: curlEscSingleCmd } },
+      catalogRoot,
+    )!
+    assert.doesNotMatch(step.summary, /alice|supersecret123|api\.example\.com/)
+    assert.match(step.summary, /\[redacted\]/)
+  }
+
+  for (const sample of [
+    'cli --no-auth --token supersecret123',
+    'cli --use-bearer --api-key supersecret123',
+    'bash -c "API_KEY=\\"my secret with spaces\\" pnpm deploy"',
+    'curl -d \'{"api_key":"supersecret123","password":"hunter2"}\' https://api.example.com',
+    String.raw`curl -d "{\"api_key\":\"supersecret123\"}" https://api.example.com`,
+    'wscat -c wss://api.example.com/ws?token=supersecret123',
+    'git "-C/Users/alice/My Private Folder/repo" status',
+    'cli "--password=my secret with spaces"',
+    'curl -H "Cookie: theme=dark; sid=supersecret123" https://api.example.com',
+    'psql "postgres://admin:my secret@db.internal:5432/prod"',
+    'err\n-----BEGIN RSA PRIVATE KEY-----\nMIIEsupersecretbody\nline2==\n-----END RSA PRIVATE KEY-----\ndone',
+    'cli --authorization Bearer mysecret123',
+    'cli --auth Basic shortpass',
+    'psql "--dbname=postgres://admin:my secret@db.internal:5432/prod"',
+    String.raw`psql postgres://admin:my\ secret@db.internal:5432/prod`,
+    String.raw`bash -c "cli \"https://api.example.com/a\" && pnpm deploy"`,
+    "Response header Cookie: a='b'; sid=supersecret123",
+    'curl -H "Cookie: a=\'b\'; sid=supersecret123" && pnpm deploy',
+    'bash -c "API_KEY=my_secret pnpm deploy --bad"',
+    String.raw`bash -c "curl -u \'alice:supersecret123\' https://api.example.com"`,
+  ]) {
+    assert.equal(redactSignalText(redactSignalText(sample)), redactSignalText(sample))
+  }
 })
 
 test('full SDK v2 flow: worktree primary, main creation + live prompt sync, load telemetry, signals, mode, and deprecation', {

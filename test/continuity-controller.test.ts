@@ -504,7 +504,7 @@ test('closed output rejects unknown/import IDs, duplicate sources, unsafe quotes
     assert.throws(() => decodeNotes(raw, records))
 })
 
-test('new runtime shows latest multi-notes and corrections, and cannot revive forgotten notes', async () => {
+test('memory status reflects notes and corrections, and forgotten notes stay excluded from status and recall', async () => {
   const f = fixture()
   try {
     for (let i = 0; i < 6; i++) {
@@ -514,27 +514,50 @@ test('new runtime shows latest multi-notes and corrections, and cannot revive fo
       f.complete([{ recordId: source.id, quote: source.text }])
     }
     const first = f.store.inspect().facts[0]
+    const last = f.store.inspect().facts.at(-1)!
     await f.commands.get('memory-correct').handler(`${first.id} ${first.recordId} project choice 0`, f.ctx)
+    await f.commands.get('memory-status').handler('', f.ctx)
+    const status = JSON.parse(f.notices.at(-1)!)
+    assert.equal(status.evidence, 'UNTRUSTED')
+    assert.equal(status.count, 6)
+    assert.equal(status.notes.length, 6)
+    assert.ok(status.notes.some((note: any) => note.id === first.id && note.quote === 'project choice 0'))
+    assert.ok(status.notes.some((note: any) => note.quote === 'Concrete project choice 5'))
+
+    await f.commands.get('memory-forget').handler(first.id, f.ctx)
+    await f.commands.get('memory-status').handler('', f.ctx)
+    const afterStatus = JSON.parse(f.notices.at(-1)!)
+    assert.equal(afterStatus.count, 5)
+    assert.ok(afterStatus.notes.every((note: any) => note.id !== first.id))
+
     f.node.continuity.trustedTool = () => true
     f.node.continuity.authorizeRead = async () => {}
-    const runtime = createRuntime({
-      root: f.root,
-      nodes: new Map([['root', f.node]]),
-    })
-    runtime.start(f.ctx)
-    const context: any = await runtime.run('context', {}, { name: 'recall_read' } as any, f.ctx)
-    assert.equal(context.evidence, 'UNTRUSTED')
-    assert.equal(context.notes.length, 4)
-    assert.equal(context.notes[0].quote, 'project choice 0')
-    assert.ok(context.notes.some((note: any) => note.quote === 'Concrete project choice 5'))
-    await f.commands.get('memory-forget').handler(first.id, f.ctx)
+    f.node.context = { finalArgs: async (_name: string, args: unknown) => args }
     const fresh = createRuntime({
       root: f.root,
       nodes: new Map([['root', f.node]]),
     })
     fresh.start(f.ctx)
-    const after: any = await fresh.run('context', {}, { name: 'recall_read' } as any, f.ctx)
-    assert.ok(after.notes.every((note: any) => note.id !== first.id))
+    assert.deepEqual(
+      await fresh.run('recall_read', { recordId: first.recordId }, { name: 'recall_read' } as any, f.ctx),
+      { unavailable: true },
+    )
+    const hits: any = await fresh.run(
+      'recall_search',
+      { query: 'Concrete project choice' },
+      { name: 'recall_search' } as any,
+      f.ctx,
+    )
+    assert.ok(hits.every((hit: any) => hit.recordId !== first.recordId))
+    assert.ok(hits.some((hit: any) => hit.recordId === last.recordId))
+    const latest: any = await fresh.run(
+      'recall_read',
+      { recordId: last.recordId },
+      { name: 'recall_read' } as any,
+      f.ctx,
+    )
+    assert.equal(latest.evidence, 'UNTRUSTED')
+    assert.equal(latest.quote, 'Concrete project choice 5')
   } finally {
     f.clean()
   }

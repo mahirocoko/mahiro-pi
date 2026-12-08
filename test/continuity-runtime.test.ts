@@ -38,7 +38,7 @@ function fixture() {
     continuity: {
       version: 1,
       generation,
-      // Synthetic canonical ABI fixture; automatic context explicitly attests root topology.
+      // Synthetic canonical ABI fixture; explicit recall and session checks attest root topology.
       isPrimarySession: () => true,
       trustedTool: (value) => value === tool,
       authorizeRead: async (_tool, path) => {
@@ -169,7 +169,7 @@ test('activation/session start are IO-free and unavailable readers never create 
   }
 })
 
-test('synthetic child ABI blocks automatic injection before data IO but preserves explicit recall', async () => {
+test('activation registers no before_agent_start injection while preserving explicit recall and forgetting', async () => {
   const f = fixture()
   try {
     f.seed()
@@ -197,7 +197,7 @@ test('synthetic child ABI blocks automatic injection before data IO but preserve
     )
     const handlers = new Map<string, any>()
     const tools: any[] = []
-    activateWith(
+    const rt = activateWith(
       {
         registerTool: (tool: any) => tools.push(tool),
         getAllTools: () => tools,
@@ -207,30 +207,40 @@ test('synthetic child ABI blocks automatic injection before data IO but preserve
       { root: f.data, nodes: f.nodes },
     )
     f.node.continuity.trustedTool = () => true
-    handlers.get('session_start')({}, f.ctx)
-    let primaryChecks = 0
-    f.node.continuity.isPrimarySession = () => {
-      primaryChecks++
-      return false
-    }
     const before = f.paths.length
-    assert.equal(await handlers.get('before_agent_start')({}, f.ctx), undefined)
-    assert.ok(primaryChecks > 0)
+    handlers.get('session_start')({}, f.ctx)
+    assert.equal(handlers.has('before_agent_start'), false)
     assert.equal(f.paths.length, before)
-    const explicit: any = await f.runtime.run('recall_read', { recordId: 'late' }, f.tool, f.ctx)
-    assert.equal(explicit.recordId, 'late')
-    delete f.node.continuity.isPrimarySession
-    const afterRead = f.paths.length
-    assert.equal(await handlers.get('before_agent_start')({}, f.ctx), undefined)
-    assert.equal(f.paths.length, afterRead)
-    f.node.continuity.isPrimarySession = () => true
-    const primary = await handlers.get('before_agent_start')({}, f.ctx)
-    const context = JSON.parse(primary.message.content)
-    assert.equal(context.evidence, 'UNTRUSTED')
-    assert.deepEqual(
-      context.notes.map((note: any) => note.id),
-      ['old-note'],
+
+    f.node.continuity.isPrimarySession = () => false
+    const childRead: any = await rt.run('recall_read', { recordId: 'late' }, f.tool, f.ctx)
+    assert.equal(childRead.recordId, 'late')
+    assert.equal(childRead.evidence, 'UNTRUSTED')
+    const childSearch: any = await rt.run(
+      'recall_search',
+      { query: 'actual-needle-specific-decision' },
+      { name: 'recall_search' } as any,
+      f.ctx,
     )
+    assert.deepEqual(
+      childSearch.map((hit: any) => hit.recordId),
+      ['late'],
+    )
+
+    f.node.continuity.isPrimarySession = () => true
+    const primaryRead: any = await rt.run('recall_read', { recordId: 'late' }, f.tool, f.ctx)
+    assert.equal(primaryRead.recordId, 'late')
+    assert.equal(primaryRead.evidence, 'UNTRUSTED')
+
+    store.forget(store.snapshot(), ['old-note'])
+    const afterForgetSearch: any = await rt.run(
+      'recall_search',
+      { query: 'actual-needle-specific-decision' },
+      { name: 'recall_search' } as any,
+      f.ctx,
+    )
+    assert.deepEqual(afterForgetSearch, [])
+    assert.deepEqual(await rt.run('recall_read', { recordId: 'late' }, f.tool, f.ctx), { unavailable: true })
   } finally {
     f.clean()
   }

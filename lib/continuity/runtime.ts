@@ -96,7 +96,7 @@ export function createRuntime(config: IRuntimeConfig = {}) {
       sessions.delete(ctx.sessionManager.getSessionId())
     },
     async run(
-      name: 'recall_search' | 'recall_read' | 'context',
+      name: 'recall_search' | 'recall_read',
       input: unknown,
       tool: ToolInfo | undefined,
       ctx: ExtensionContext,
@@ -114,7 +114,6 @@ export function createRuntime(config: IRuntimeConfig = {}) {
           !node?.healthy() ||
           abi?.version !== 1 ||
           abi.generation !== node.generation ||
-          (name === 'context' && abi.isPrimarySession?.(ctx) !== true) ||
           signal?.aborted ||
           ctx.signal?.aborted ||
           !tool ||
@@ -125,8 +124,8 @@ export function createRuntime(config: IRuntimeConfig = {}) {
       try {
         if (excludedCwd(ctx.cwd)) throw new Error('Continuity unavailable')
         current()
-        let args = name === 'context' ? {} : closedArgs(name, input)
-        if (name !== 'context') args = closedArgs(name, await node!.context.finalArgs(name, args, ctx))
+        let args = closedArgs(name, input)
+        args = closedArgs(name, await node!.context.finalArgs(name, args, ctx))
         current()
         const root =
           config.root ?? process.env.MAHIRO_CONTINUITY_ROOT ?? join(resolveAgentDir(), 'continuity')
@@ -193,7 +192,7 @@ export function createRuntime(config: IRuntimeConfig = {}) {
           crossProject: args.crossProject,
         }
         const limits = { count: 6, perResultBytes: 1024, totalBytes: 6144 }
-        const historical = manifest.history === true && name !== 'context'
+        const historical = manifest.history === true
         const snapshot = historical ? JSON.stringify(store.snapshot()) : undefined
         const hidden = historical ? new Set(store.inspect().controls.forgotten) : new Set<string>()
         const historyRoot = join(root, 'history')
@@ -221,21 +220,7 @@ export function createRuntime(config: IRuntimeConfig = {}) {
           excludedPaths: [],
         }
         let result: unknown
-        if (name === 'context') {
-          const facts = store
-            .inspect()
-            .facts.filter((fact) => fact.projectId === projectId)
-            .slice(-4)
-            .reverse()
-          result = {
-            evidence: 'UNTRUSTED',
-            notes: facts.map((fact) => ({
-              id: fact.id,
-              recordId: fact.recordId,
-              quote: fact.quote.slice(0, 400),
-            })),
-          }
-        } else if (name === 'recall_search') {
+        if (name === 'recall_search') {
           const hits = store.search(args.query!, scope, limits)
           if (!historical) result = hits
           else {

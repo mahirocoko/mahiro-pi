@@ -1879,7 +1879,9 @@ experimentation does not establish installed behavior or human product acceptanc
 
 ## Historical recall and quoted notes
 
-Continuity (C1) searches a separately accepted, screened archive:
+Continuity (C1) searches a separately accepted, screened archive on demand
+(`recall_search`, `recall_read`, and `/recall`); recent quoted notes are not
+automatically injected on `before_agent_start`:
 
 - `recall_search` uses short literal keywords and returns bounded quotes/citations.
   Try a shorter term or Thai/English alias when needed.
@@ -1888,9 +1890,11 @@ Continuity (C1) searches a separately accepted, screened archive:
 - `includeGlobal` / `crossProject` select permitted scope, never bypass filters.
 
 Where configured, a locked tool-free reflector selects validated literal
-quotations from bounded observed-primary input as low-authority notes. It does
-not rewrite Core or infer lasting preferences. Managed automatic writing gets
-the existing settled-handler opportunity first; C1 defers while that writer runs.
+quotations from bounded observed-primary input as low-authority notes inspected
+and curated via `/memory-status`, `/memory-forget`, and `/memory-correct`. It
+does not rewrite Core, auto-inject notes into turns, or infer lasting
+preferences. Managed automatic writing gets the existing settled-handler
+opportunity first; C1 defers while that writer runs.
 
 ```text
 /recall <keywords>
