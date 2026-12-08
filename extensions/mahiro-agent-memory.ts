@@ -625,7 +625,7 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
         const causes = Array.isArray(diag.causes) ? (diag.causes as Array<{ cause?: string }>) : []
         const reason =
           causes[0]?.cause ?? (typeof diag.storageReason === 'string' ? diag.storageReason : 'unavailable')
-        const statusRow = 'Inspect readiness & causes (/mh-memory status)'
+        const statusRow = 'Inspect readiness & causes (/mh-memory status json)'
         const initRow = 'Initialize project memory (/mh-memory init)'
         const helpRow = 'Help (/mh-memory help)'
         const choice = await selectHubMenu(
@@ -635,7 +635,8 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
             {
               value: statusRow,
               label: 'Readiness & causes  view',
-              description: 'Inspect storage authority readiness and diagnostic causes · /mh-memory status',
+              description:
+                'Inspect raw storage authority readiness and diagnostic causes JSON · /mh-memory status json',
             },
             {
               value: initRow,
@@ -669,7 +670,7 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
       const stepCount = typeof diag.reflectionStepCount === 'number' ? diag.reflectionStepCount : 25
       const worker = typeof diag.worker === 'string' ? diag.worker : 'idle'
       if (abi !== 2) {
-        const statusRow = 'Inspect status (/mh-memory status)'
+        const statusRow = 'Inspect status JSON (/mh-memory status json)'
         const doctorRow = 'Run Doctor (/mh-memory doctor)'
         const cleanupRow = 'Cleanup drafts (/mh-memory cleanup)'
         const choice = await selectHubMenu(
@@ -679,7 +680,7 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
             {
               value: statusRow,
               label: 'Memory status  view',
-              description: 'Inspect current managed memory status · /mh-memory status',
+              description: 'Inspect raw managed memory status JSON · /mh-memory status json',
             },
             {
               value: doctorRow,

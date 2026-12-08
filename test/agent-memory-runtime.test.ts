@@ -3989,7 +3989,18 @@ test('formatMemoryStatus renders readable plain-Unicode sections across Ready, N
       kind: 'abi2-capacity-diagnostic',
       classification: 'status-namespace-capacity',
       association: 'sequential-non-atomic',
-      blockers: { status: ['journal'], doctor: [], admission: ['journal'] },
+      blockers: {
+        status: ['journal', 'retainedViews', 'unknownLeak', 'toString'],
+        doctor: [
+          'legacyViews',
+          'overflowDrafts',
+          'overflowSlots',
+          'episodes',
+          'retainedViews',
+          'unknownLeak',
+        ],
+        admission: ['journal', 'overflowSlots', 'retainedViews', 'unknownLeak'],
+      },
       namespaces: {
         journal: {
           entries: 65,
@@ -3998,12 +4009,54 @@ test('formatMemoryStatus renders readable plain-Unicode sections across Ready, N
           doctor: 'not-applicable',
           admission: 'blocked',
         },
+        legacyViews: {
+          entries: 33,
+          exact: true,
+          status: 'not-applicable',
+          doctor: 'blocked',
+          admission: 'not-applicable',
+        },
         drafts: {
           entries: 2,
           exact: false,
           status: 'available',
           doctor: 'available',
           admission: 'available',
+        },
+        episodes: {
+          entries: 260,
+          exact: true,
+          status: 'not-applicable',
+          doctor: 'blocked',
+          admission: 'available',
+        },
+        overflowDrafts: {
+          entries: 12,
+          exact: false,
+          status: 'not-applicable',
+          doctor: 'blocked',
+          admission: 'not-applicable',
+        },
+        overflowSlots: {
+          entries: 32,
+          exact: true,
+          status: 'not-applicable',
+          doctor: 'blocked',
+          admission: 'blocked',
+        },
+        unknownLeak: {
+          entries: 99,
+          exact: true,
+          status: 'blocked',
+          doctor: 'blocked',
+          admission: 'blocked',
+        },
+      },
+      derived: {
+        retainedViews: {
+          matching: 65,
+          exact: true,
+          doctor: 'blocked',
         },
       },
       corpusReturned: false,
@@ -4020,15 +4073,26 @@ test('formatMemoryStatus renders readable plain-Unicode sections across Ready, N
   })
   assert.match(capacityAndBudget, /Storage\s+unavailable · reason: capacity \(certify-tree\)/)
   assert.match(capacityAndBudget, /! Capacity: status-namespace-capacity \(sequential-non-atomic\)/)
-  assert.match(capacityAndBudget, /Blocked: status: journal · admission: journal/)
+  assert.match(
+    capacityAndBudget,
+    /Blocked: status: journal · doctor: legacyViews, overflowDrafts, overflowSlots, episodes, retainedViews · admission: journal, overflowSlots/,
+  )
   assert.match(capacityAndBudget, /journal: 65 entries \(status blocked, admission blocked\)/)
+  assert.match(capacityAndBudget, /legacyViews: 33 entries \(doctor blocked\)/)
   assert.match(
     capacityAndBudget,
     /drafts: 2\+ entries \(status available, admission available, doctor available\)/,
   )
+  assert.match(capacityAndBudget, /episodes: 260 entries \(admission available, doctor blocked\)/)
+  assert.match(capacityAndBudget, /overflowDrafts: 12\+ entries \(doctor blocked\)/)
+  assert.match(capacityAndBudget, /overflowSlots: 32 entries \(admission blocked, doctor blocked\)/)
+  assert.match(capacityAndBudget, /retainedViews: 65 matching \(doctor blocked\)/)
   assert.match(
     capacityAndBudget,
     /! Budget recovery \(uncertified\): core 256 B · index 1 KiB · file 4 KiB · total 64 KiB/,
   )
-  assert.doesNotMatch(capacityAndBudget, /PRIVATE_CORPUS_SHOULD_NOT_APPEAR|PRIVATE_BUDGET_SHOULD_NOT_APPEAR/)
+  assert.doesNotMatch(
+    capacityAndBudget,
+    /unknownLeak|toString|PRIVATE_CORPUS_SHOULD_NOT_APPEAR|PRIVATE_BUDGET_SHOULD_NOT_APPEAR/,
+  )
 })

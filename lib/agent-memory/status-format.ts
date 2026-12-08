@@ -1,6 +1,19 @@
 import { stripVTControlCharacters } from 'node:util'
+import type { CapacityDoctorBlockerName, CapacityNamespaceName } from './engine/protocol.ts'
 
-const ALLOWED_CAPACITY_NAMESPACES = ['journal', 'drafts', 'overflow', 'episodes', 'views'] as const
+const ALLOWED_CAPACITY_NAMESPACE_MAP: Record<CapacityNamespaceName, true> = {
+  journal: true,
+  legacyViews: true,
+  drafts: true,
+  episodes: true,
+  overflowDrafts: true,
+  overflowSlots: true,
+}
+const ALLOWED_CAPACITY_DOCTOR_BLOCKER_MAP: Record<CapacityDoctorBlockerName, true> = {
+  ...ALLOWED_CAPACITY_NAMESPACE_MAP,
+  retainedViews: true,
+}
+const ALLOWED_CAPACITY_NAMESPACES = Object.keys(ALLOWED_CAPACITY_NAMESPACE_MAP) as CapacityNamespaceName[]
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -323,9 +336,10 @@ export function formatMemoryStatus(diag: Record<string, unknown>): string {
       for (const kind of ['status', 'doctor', 'admission'] as const) {
         const list = blockers[kind]
         if (!Array.isArray(list)) continue
+        const allowMap =
+          kind === 'doctor' ? ALLOWED_CAPACITY_DOCTOR_BLOCKER_MAP : ALLOWED_CAPACITY_NAMESPACE_MAP
         const safeNames = list.filter(
-          (item): item is string =>
-            typeof item === 'string' && (ALLOWED_CAPACITY_NAMESPACES as readonly string[]).includes(item),
+          (item): item is string => typeof item === 'string' && Object.hasOwn(allowMap, item),
         )
         if (safeNames.length > 0) blockedParts.push(`${kind}: ${safeNames.join(', ')}`)
       }
@@ -356,6 +370,16 @@ export function formatMemoryStatus(diag: Record<string, unknown>): string {
           attention.push(`    ${ns}: ${entries}${plus} entries${flags ? ` (${flags})` : ''}`)
         }
       }
+    }
+    const derived = record(sc.derived)
+    const retainedViews = record(derived?.retainedViews)
+    if (retainedViews && retainedViews.doctor === 'blocked') {
+      const matching =
+        typeof retainedViews.matching === 'number' && Number.isFinite(retainedViews.matching)
+          ? retainedViews.matching
+          : 0
+      const plus = retainedViews.exact === false ? '+' : ''
+      attention.push(`    retainedViews: ${matching}${plus} matching (doctor blocked)`)
     }
   }
 
