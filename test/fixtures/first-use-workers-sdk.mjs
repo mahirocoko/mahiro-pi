@@ -228,7 +228,7 @@ const reflectSettled = async (id) => {
     // A new primary model prompt intentionally cancels background reflection. Poll the public
     // status slash command instead: it does not admit a new input or forge an execution context.
     const start = notifications.length
-    await session.prompt('/mh-memory status')
+    await session.prompt('/mh-memory status json')
     const text = notifications.slice(start).at(-1)?.text
     status = text ? JSON.parse(text) : undefined
     return status?.worker === 'idle'
@@ -740,7 +740,8 @@ try {
       ['/mh-memory palace json', jsonNote((data) => assert.equal(data.healthy, true))],
       ['/mh-memory remember', note(/Usage:/), { control: true }],
       ['/mh-memory unsupported', note(/Use \/mh-memory/), { control: true }],
-      ['/mh-memory status', jsonNote((data) => assert.equal(data.readiness, 'Ready'))],
+      ['/mh-memory status', note(/Managed Memory · ● Ready/)],
+      ['/mh-memory status json', jsonNote((data) => assert.equal(data.readiness, 'Ready'))],
       ['/mh-rtk status', jsonNote((data) => assert.equal(data.mode, 'off'))],
       ['/mh-goal help', note(/Mahiro Goal:/)],
       ['/mh-goal status', jsonNote((data) => assert.equal(data.goal, null))],

@@ -247,7 +247,7 @@ loaded runtime actually advertises.
    a bounded, unverified continuity checkpoint is preserved for the next turn. This
    one-shot prompt context is separate from the metadata-only review records below.
 
-`agent_memory_manage` provides primary-only status/cancel, `cleanup` (cancelling any active uncommitted primary draft, retiring unpublished controller plans and ownerless prepared journals, and reclaiming terminal/expired drafts, journals, unreferenced overlay blobs and reviewed/forgotten episode records), engine-specific `doctor` diagnostics (ABI2 budget/missing-description/unmigrated-path/conflict state; legacy ABI1 additionally reports Git-entry and broken-link findings), `palace` read-only structural/link/view/episode inspection (inspecting frontmatter and `[[wiki-links]]` across all non-archive active files, ordering non-archive file metadata ahead of `archives/**` within a bounded reply, and reporting `coverage` so `healthy` is never asserted over uninspected content), `init-project` and `migrate-v2` tiered v2 transitions, `remember` surgical note appending, explicit new-root initialization, revision-guarded forgetting/rollback/discard and bounded conflict inspection. The command façade is separate from that model-callable action: `/mh-memory palace` exports the persistent private ABI2 HTML snapshot, `/mh-memory palace close` cancels a pending export without deleting files and `/mh-memory palace json` returns the bounded structural report. The experimental local preview remains a separate synthetic page and does not own this command. A hidden compatibility diagnostic reports current committed revision/config identity, bounded public Pi context estimates, effective-system-prompt byte size and the last ABI2 projection-owner output receipt; it never returns prompt/memory text, root/session paths, exact provider consumption or fabricated category accounting. A projection receipt proves owner output only. Legacy migration keeps byte-exact originals under segmented `archives/legacy-v1-<revision>/global/` and `archives/legacy-v1-<revision>/deferred/<project>/` paths before replacing v1 locations. Missing or malformed frontmatter gets deterministic safe metadata without rewriting archived bytes. Repeated migration or project initialization at the same state is a true no-op: it returns the current revision without preparing a publication or retaining a new view. Public help exposes `status`, `summary`, `help`, `cleanup`, `doctor`, `palace [close|json]`, `retire`, `init`, `remember <text>` and `dream`; earlier context/history/HTML checkpoint commands remain hidden aliases. Conflict lists page up to eight retained views; proposal text pages by original code points. Read all pages before recovery; `proposalHash` describes the complete proposal. Resolve through current hash/revision tools, then discard the selected view explicitly. Never copy a proposal over newer knowledge blindly.
+`agent_memory_manage` provides primary-only status/cancel, `cleanup` (cancelling any active uncommitted primary draft, retiring unpublished controller plans and ownerless prepared journals, and reclaiming terminal/expired drafts, journals, unreferenced overlay blobs and reviewed/forgotten episode records), engine-specific `doctor` diagnostics (ABI2 budget/missing-description/unmigrated-path/conflict state; legacy ABI1 additionally reports Git-entry and broken-link findings), `palace` read-only structural/link/view/episode inspection (inspecting frontmatter and `[[wiki-links]]` across all non-archive active files, ordering non-archive file metadata ahead of `archives/**` within a bounded reply, and reporting `coverage` so `healthy` is never asserted over uninspected content), `init-project` and `migrate-v2` tiered v2 transitions, `remember` surgical note appending, explicit new-root initialization, revision-guarded forgetting/rollback/discard and bounded conflict inspection. The command façade is separate from that model-callable action: `/mh-memory palace` exports the persistent private ABI2 HTML snapshot, `/mh-memory palace close` cancels a pending export without deleting files and `/mh-memory palace json` returns the bounded structural report. The experimental local preview remains a separate synthetic page and does not own this command. A hidden compatibility diagnostic reports current committed revision/config identity, bounded public Pi context estimates, effective-system-prompt byte size and the last ABI2 projection-owner output receipt; it never returns prompt/memory text, root/session paths, exact provider consumption or fabricated category accounting. A projection receipt proves owner output only. Legacy migration keeps byte-exact originals under segmented `archives/legacy-v1-<revision>/global/` and `archives/legacy-v1-<revision>/deferred/<project>/` paths before replacing v1 locations. Missing or malformed frontmatter gets deterministic safe metadata without rewriting archived bytes. Repeated migration or project initialization at the same state is a true no-op: it returns the current revision without preparing a publication or retaining a new view. Public help exposes `status [json]`, `summary`, `help`, `cleanup`, `doctor`, `palace [close|json]`, `retire`, `init`, `remember <text>` and `dream`; earlier context/history/HTML checkpoint commands remain hidden aliases. Conflict lists page up to eight retained views; proposal text pages by original code points. Read all pages before recovery; `proposalHash` describes the complete proposal. Resolve through current hash/revision tools, then discard the selected view explicitly. Never copy a proposal over newer knowledge blindly.
 
 Ordinary ABI2 branch checks record one operation-local anchor: the manager
 object, the session id, and the leaf id. A later read follows at most 8,192
@@ -606,9 +606,11 @@ do not prove factual truth, complete secret detection or provider compliance.
 
 ## Readiness and lifecycle
 
-`/mh-memory status` diagnoses local prerequisites without reading denied corpus
-content. `/mh-memory help` explains setup and lifecycle. Status merges authorized
-`agent_memory_manage {action: "status"}` storage results when permitted:
+`/mh-memory status` renders a formatted prerequisite and diagnostic summary
+without reading denied corpus content (use `/mh-memory status json` for the raw
+JSON payload). `/mh-memory help` explains setup and lifecycle. Status merges
+authorized `agent_memory_manage {action: "status"}` storage results when
+permitted:
 
 - **Ready**: local Root/native writer/route/authority prerequisites satisfied.
 - **Needs setup**: engine off, missing resources or unavailable exact writer route.
@@ -2014,13 +2016,20 @@ In the opted-in project, an authorized **Learned Skills** tab shows the pilot's
 active revision separately from the memory file tree and history. See
 [View the active skill](skill-learning.md#view-the-active-skill).
 
-The owner supplies paged metadata and complete UTF-8 committed bodies through
-`engine/data.ts`, using shared primary `allowedPath` (including global, deferred
-and procedures) plus the legacy-archive attribution fence and forgetting
-suppression. Pagination is an internal IPC bound, not a display cap.
-Capture and final revalidation check primary identity, idle state, exact root,
-branch, binding/generation, config, revision, scoped metadata, structure digests,
-first history page and current read authority before atomic publication. The
+The owner supplies paged metadata (up to 128 entries per 192 KiB IPC reply),
+batched or single-file complete UTF-8 committed bodies (using `cat-file --batch`
+up to 32 files and 192 KiB JSON reply per batch, splitting at Unicode codepoint
+boundaries when required), and optional `includeBodies: false` diagnostic
+metadata through `engine/data.ts`, using shared primary `allowedPath` (including
+global, deferred and procedures) plus the legacy-archive attribution fence and
+forgetting suppression. Pagination is an internal IPC bound, not a display cap.
+Capture checks primary identity, idle state, exact root, branch,
+binding/generation, config, revision, scoped metadata, structure digests, first
+history page, complete exported bodies, and current read authority; final
+revalidation and atomic pre-publication check those same session/config/root
+fences alongside `--no-replace-objects` HEAD, tree/ledger/export digests,
+forgetting status, history semantics, and current read authority via lightweight
+`mode: 'verify'` without rereading blob bodies. The
 association of invocation metadata, committed corpus and history remains
 non-atomic; no replay or exact provider consumption is claimed. Renderer receives
 only certified data, never roots, Git or file readers, and imports no synthetic
@@ -2044,7 +2053,7 @@ own the public command. Letta reference review remains attributed to
 - `/mh-memory palace close` cancels an in-progress export (never deletes files);
 - `/mh-memory palace json` returns the bounded structural diagnostic.
 
-Interactive Pi RPC threads (`hasUI`) such as T3 Code also receive the `mahiro-memory` statusline, deduplicated background failure notices, and human-readable `/mh-memory summary` notices while keeping `/mh-memory status` as JSON.
+Interactive Pi RPC threads (`hasUI`) such as T3 Code also receive the `mahiro-memory` statusline, deduplicated background failure notices, and human-readable `/mh-memory summary` and formatted `/mh-memory status` notices, with raw JSON output available via `/mh-memory status json`.
 
 Earlier checkpoint routes remain accepted only as hidden compatibility aliases for
 source and operator evidence. They are omitted from public help and are not separate

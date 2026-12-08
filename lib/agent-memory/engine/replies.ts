@@ -109,6 +109,11 @@ export function validateReply(method: Method, inputValue: unknown, value: unknow
           'hash',
           'totalCharacters',
           'nextCharacterOffset',
+          'chunks',
+          'nextChunk',
+          'ledgerDigest',
+          'exportDigest',
+          'historyAvailable',
         ],
         ['revision', 'configHash', 'total'],
       )
@@ -118,6 +123,101 @@ export function validateReply(method: Method, inputValue: unknown, value: unknow
           integer(v.total, limits.files) &&
           integer(input.offset, limits.files),
       )
+      if (input.mode === 'verify') {
+        ensure(
+          input.offset === 0 &&
+            !(
+              'files' in v ||
+              'nextOffset' in v ||
+              'path' in v ||
+              'text' in v ||
+              'hash' in v ||
+              'totalCharacters' in v ||
+              'nextCharacterOffset' in v ||
+              'chunks' in v ||
+              'nextChunk' in v
+            ) &&
+            hash(v.ledgerDigest) &&
+            hash(v.exportDigest) &&
+            typeof v.historyAvailable === 'boolean',
+        )
+        return
+      }
+      if (input.mode === 'bodies') {
+        ensure(
+          !(
+            'files' in v ||
+            'nextOffset' in v ||
+            'path' in v ||
+            'text' in v ||
+            'hash' in v ||
+            'totalCharacters' in v ||
+            'nextCharacterOffset' in v ||
+            'ledgerDigest' in v ||
+            'exportDigest' in v ||
+            'historyAvailable' in v
+          ) &&
+            bytes(JSON.stringify(v)) <= 192 * 1024 &&
+            Array.isArray(v.chunks) &&
+            v.chunks.length <= 32 &&
+            integer(input.characterOffset, limits.file),
+        )
+        const total = v.total as number
+        if (total === 0) {
+          ensure(
+            input.offset === 0 &&
+              input.characterOffset === 0 &&
+              v.chunks.length === 0 &&
+              v.nextChunk === undefined,
+          )
+          return
+        }
+        ensure(v.chunks.length > 0 && (input.offset as number) < total)
+        let expectedOffset = input.offset as number
+        let expectedChar = input.characterOffset as number
+        let prevPath = ''
+        for (const [chunkIdx, rawChunk] of v.chunks.entries()) {
+          const c = shape(rawChunk, ['offset', 'path', 'hash', 'characterOffset', 'totalCharacters', 'text'])
+          ensure(
+            c.offset === expectedOffset &&
+              (c.offset as number) < total &&
+              typeof c.path === 'string' &&
+              palaceExportPath(c.path, input.project as string) &&
+              (!prevPath || prevPath < c.path) &&
+              revision(c.hash) &&
+              integer(c.characterOffset, limits.file) &&
+              c.characterOffset === expectedChar &&
+              integer(c.totalCharacters, limits.file) &&
+              typeof c.text === 'string' &&
+              bytes(c.text) <= limits.file,
+          )
+          const len = [...(c.text as string)].length
+          const totalChars = c.totalCharacters as number
+          ensure(expectedChar + len <= totalChars)
+          if (expectedChar + len === totalChars) {
+            ensure(len > 0 || (totalChars === 0 && expectedChar === 0))
+            expectedOffset++
+            expectedChar = 0
+          } else {
+            ensure(len > 0 && chunkIdx === v.chunks.length - 1)
+            expectedChar += len
+          }
+          prevPath = c.path as string
+        }
+        if (expectedOffset === total && expectedChar === 0) {
+          ensure(v.nextChunk === undefined)
+        } else {
+          const nc = shape(v.nextChunk, ['offset', 'characterOffset'])
+          ensure(
+            nc.offset === expectedOffset &&
+              integer(nc.offset, limits.files) &&
+              nc.characterOffset === expectedChar &&
+              integer(nc.characterOffset, limits.file) &&
+              (nc.offset as number) < total,
+          )
+        }
+        return
+      }
       if (input.path === undefined) {
         ensure(
           !('path' in v) &&
@@ -125,8 +225,14 @@ export function validateReply(method: Method, inputValue: unknown, value: unknow
             !('hash' in v) &&
             !('totalCharacters' in v) &&
             !('nextCharacterOffset' in v) &&
+            !('chunks' in v) &&
+            !('nextChunk' in v) &&
+            !('ledgerDigest' in v) &&
+            !('exportDigest' in v) &&
+            !('historyAvailable' in v) &&
+            bytes(JSON.stringify(v)) <= 192 * 1024 &&
             Array.isArray(v.files) &&
-            v.files.length <= 16 &&
+            v.files.length <= 128 &&
             (input.offset as number) + v.files.length <= (v.total as number),
         )
         for (const [index, file] of v.files.entries()) {
@@ -164,6 +270,11 @@ export function validateReply(method: Method, inputValue: unknown, value: unknow
         ensure(
           !('files' in v) &&
             !('nextOffset' in v) &&
+            !('chunks' in v) &&
+            !('nextChunk' in v) &&
+            !('ledgerDigest' in v) &&
+            !('exportDigest' in v) &&
+            !('historyAvailable' in v) &&
             v.path === input.path &&
             revision(v.hash) &&
             text(v.text, 8192) &&
@@ -187,6 +298,8 @@ export function validateReply(method: Method, inputValue: unknown, value: unknow
     }
     case 'palaceStructure':
       assertPalaceStructure(value, { project: input.project, expectedConfigHash: input.expectedConfigHash })
+      if (input.includeBodies === false) ensure(value.bodyInspection === 'not-requested')
+      if (input.includeBodies === true) ensure(value.bodyInspection === 'bounded-committed-preview')
       if (value.bodyInspection === 'bounded-committed-preview') {
         ensure(Buffer.byteLength(JSON.stringify(value)) <= 192 * 1024 && value.files.length <= 32)
         ensure(value.files.reduce((n, file) => n + Buffer.byteLength(file.body!), 0) <= 128 * 1024)

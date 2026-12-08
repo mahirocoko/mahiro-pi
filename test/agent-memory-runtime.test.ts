@@ -3,7 +3,11 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { activateAgentMemory, formatMemorySummary } from '../extensions/mahiro-agent-memory.ts'
+import {
+  activateAgentMemory,
+  formatMemoryStatus,
+  formatMemorySummary,
+} from '../extensions/mahiro-agent-memory.ts'
 import { MemoryEngineController } from '../lib/agent-memory/engine/controller.ts'
 import { observedEpisode } from '../lib/agent-memory/engine/episodes.ts'
 import { engineEnvironment } from '../lib/agent-memory/engine/io.ts'
@@ -255,6 +259,8 @@ test('memory help presents one Palace façade and hides checkpoint diagnostics',
     f.ctx.ui = { notify: (text: string) => notifications.push(text) }
     await f.commands.get('mh-memory').handler('help', f.ctx)
     const help = notifications.at(-1)!
+    assert.match(help, /\/mh-memory status diagnoses prerequisites/)
+    assert.match(help, /\/mh-memory status json for raw JSON/)
     assert.match(help, /\/mh-memory capacity is the idle count-only storage diagnostic/)
     assert.match(help, /doctor returns engine-specific JSON diagnostics/)
     assert.match(help, /palace exports one persistent private file:\/\/ ABI2 HTML snapshot/)
@@ -270,6 +276,7 @@ test('memory help presents one Palace façade and hides checkpoint diagnostics',
     assert.doesNotMatch(help, /palace-context|palace-history|palace-html/)
     await f.commands.get('mh-memory').handler('unknown', f.ctx)
     const usage = notifications.at(-1)!
+    assert.match(usage, /status \[json\]/)
     assert.match(usage, /capacity/)
     assert.match(usage, /palace \[close\|json\]/)
     assert.doesNotMatch(usage, /context|palace-context|palace-history|palace-html/)
@@ -3726,7 +3733,7 @@ test('ABI1 agent_memory_edit with commit=true auto-syncs index links and integra
   }
 })
 
-test('mh-memory summary formats readable text while preserving JSON status and uses setStatus in rpc palace', async () => {
+test('mh-memory formats readable status and summary while preserving status json and uses setStatus in rpc palace', async () => {
   const f = fixture()
   try {
     await f.emit('session_start')
@@ -3747,7 +3754,14 @@ test('mh-memory summary formats readable text while preserving JSON status and u
     assert.match(summary, /Managed Memory ·/)
     assert.match(summary, /Commands: \/mh-memory status/)
     await f.commands.get('mh-memory').handler('status', f.ctx)
+    const formattedStatus = notifications.at(-1)!
+    assert.ok(!formattedStatus.trimStart().startsWith('{'))
+    assert.match(formattedStatus, /Managed Memory ·/)
+    assert.match(formattedStatus, /Tip: \/mh-memory status json/)
+    await f.commands.get('mh-memory').handler('status json', f.ctx)
     assert.equal(typeof JSON.parse(notifications.at(-1)!), 'object')
+    await f.commands.get('mh-memory').handler('status extra', f.ctx)
+    assert.match(notifications.at(-1)!, /Usage: \/mh-memory status \[json\]/)
 
     await f.commands.get('mh-memory').handler('palace', f.ctx)
     assert.equal(widgetCalls, 0)
@@ -3870,4 +3884,151 @@ test('ABI1 dispatch-time writer route failures surface typed writer-route errors
   } finally {
     changedFixture.close()
   }
+})
+
+test('formatMemoryStatus renders readable plain-Unicode sections across Ready, Needs setup, ABI1, capacity and budget states without leaks', () => {
+  const ready = formatMemoryStatus({
+    readiness: 'Ready',
+    storage: 'authorized',
+    engineABI: 2,
+    engine: { abi: 2, mode: 'engine' },
+    project: 'mahiro-pi',
+    publication: 'committed-head',
+    revision: '0123456789abcdef0123456789abcdef01234567',
+    configHash: 'fedcba9876543210fedcba9876543210fedcba98',
+    files: [
+      'Core.md',
+      'index.md',
+      'system/conventions.md',
+      'projects/mahiro-pi/secret-internal-note.md',
+      'reference/r1.md',
+    ],
+    automatic: true,
+    reflectionTrigger: 'step-count',
+    reflectionStepCount: 25,
+    route: { model: 'openai/gpt-6.2-sol', thinking: 'medium' },
+    worker: 'idle',
+    contextActivation: 'next-primary-request',
+    latestAttempt: {
+      outcome: 'integrated',
+      nativeStatus: 'completed',
+      timing: { elapsedMs: 2450 },
+      progress: { toolUses: 3, turnBudget: { used: 2, maxTurns: 12 } },
+      selectedEpisodeCount: 2,
+    },
+  })
+  assert.doesNotMatch(ready, /\x1b\[/)
+  assert.match(ready, /^Managed Memory · ● Ready · ABI2 \(engine\)/)
+  assert.match(ready, /Project\s+mahiro-pi/)
+  assert.match(ready, /Storage\s+authorized · committed-head/)
+  assert.match(ready, /Revision\s+01234567 · config fedcba98/)
+  assert.match(ready, /Files\s+5 committed \(core\/index 2 · system 1 · projects 1 · reference 1\)/)
+  assert.doesNotMatch(ready, /secret-internal-note\.md/)
+  assert.match(ready, /Policy\s+automatic on · step-count \(every 25 turns\)/)
+  assert.match(ready, /Route\s+openai\/gpt-6\.2-sol · thinking medium/)
+  assert.match(ready, /Worker\s+idle · activates next-primary-request/)
+  assert.match(ready, /Last run\s+integrated \(completed · 2\.5s · 3 tool uses · 2\/12 turns · 2 episodes\)/)
+  assert.doesNotMatch(ready, /\nAttention\n/)
+  assert.match(ready, /Tip: \/mh-memory status json for raw JSON/)
+
+  const setup = formatMemoryStatus({
+    readiness: 'Needs setup',
+    storage: 'not-read',
+    automatic: 'unknown',
+    route: null,
+    engine: { abi: null, mode: 'off' },
+    contextActivation: 'next-primary-request',
+    latestAttempt: 'unknown',
+    causes: [
+      {
+        state: 'Denied',
+        cause: 'agent_memory_reflect-authority-unavailable',
+        next: 'Review only memory reflection/root/path policy.',
+      },
+    ],
+  })
+  assert.match(setup, /^Managed Memory · ▲ Needs setup · off/)
+  assert.match(setup, /Policy\s+unknown/)
+  assert.match(setup, /Route\s+unavailable/)
+  assert.match(setup, /Last run\s+unknown/)
+  assert.match(setup, /! \[Denied\] agent_memory_reflect-authority-unavailable/)
+  assert.match(setup, /Next: Review only memory reflection\/root\/path policy\./)
+
+  const abi1AndLocks = formatMemoryStatus({
+    readiness: 'Ready',
+    storage: 'authorized',
+    engineABI: 1,
+    deprecated: true,
+    project: 'legacy-proj',
+    publicationBlocker: 'operation-lock',
+    pendingOperations: [{ id: '1122334455667788', stage: 'prepared', digest: 'abc', recordBytes: 120 }],
+    policyOperation: {
+      state: 'retained+recoverable',
+      lockRetained: true,
+      target: 'policy',
+      next: 'fresh-primary-policy-reconcile',
+    },
+    lastError: 'writer timed out',
+    automatic: false,
+  })
+  assert.match(abi1AndLocks, /! ABI1 \(legacy\) is deprecated and frozen; migrate to ABI2\./)
+  assert.match(abi1AndLocks, /! Publication blocked: operation-lock/)
+  assert.match(abi1AndLocks, /! Pending operations: 1 \(prepared:11223344\)/)
+  assert.match(
+    abi1AndLocks,
+    /! Policy lock: retained\+recoverable \(lock retained\) · policy → fresh-primary-policy-reconcile/,
+  )
+  assert.match(abi1AndLocks, /! Last error: writer timed out/)
+
+  const capacityAndBudget = formatMemoryStatus({
+    readiness: 'Needs setup',
+    storage: 'unavailable',
+    storageReason: 'capacity',
+    storageFailureStage: 'certify-tree',
+    storageCapacity: {
+      kind: 'abi2-capacity-diagnostic',
+      classification: 'status-namespace-capacity',
+      association: 'sequential-non-atomic',
+      blockers: { status: ['journal'], doctor: [], admission: ['journal'] },
+      namespaces: {
+        journal: {
+          entries: 65,
+          exact: true,
+          status: 'blocked',
+          doctor: 'not-applicable',
+          admission: 'blocked',
+        },
+        drafts: {
+          entries: 2,
+          exact: false,
+          status: 'available',
+          doctor: 'available',
+          admission: 'available',
+        },
+      },
+      corpusReturned: false,
+      secretLeakField: 'PRIVATE_CORPUS_SHOULD_NOT_APPEAR',
+    },
+    budgetRecovery: {
+      kind: 'abi2-budget-recovery-diagnostic',
+      configuredHealth: 'uncertified',
+      configuredBudget: { coreBytes: 256, indexBytes: 1024, fileBytes: 4096, totalBytes: 65536 },
+      pendingOperations: [],
+      policyOperation: { state: 'idle' },
+      secretLeakField: 'PRIVATE_BUDGET_SHOULD_NOT_APPEAR',
+    },
+  })
+  assert.match(capacityAndBudget, /Storage\s+unavailable · reason: capacity \(certify-tree\)/)
+  assert.match(capacityAndBudget, /! Capacity: status-namespace-capacity \(sequential-non-atomic\)/)
+  assert.match(capacityAndBudget, /Blocked: status: journal · admission: journal/)
+  assert.match(capacityAndBudget, /journal: 65 entries \(status blocked, admission blocked\)/)
+  assert.match(
+    capacityAndBudget,
+    /drafts: 2\+ entries \(status available, admission available, doctor available\)/,
+  )
+  assert.match(
+    capacityAndBudget,
+    /! Budget recovery \(uncertified\): core 256 B · index 1 KiB · file 4 KiB · total 64 KiB/,
+  )
+  assert.doesNotMatch(capacityAndBudget, /PRIVATE_CORPUS_SHOULD_NOT_APPEAR|PRIVATE_BUDGET_SHOULD_NOT_APPEAR/)
 })

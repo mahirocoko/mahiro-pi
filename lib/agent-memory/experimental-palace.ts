@@ -36,8 +36,9 @@ interface PalaceViewerCapture {
   project: string
   revision: string
   configHash: string
-  structureDigest: string
-  snapshotDigest: string
+  ledgerDigest: string
+  exportDigest: string
+  historyAvailable: boolean
   historyJson: string | undefined
   files: PalaceStructureFile[]
 }
@@ -237,7 +238,10 @@ export function createPalaceViewerCoordinator(deps: {
     const palace = await f.request('palaceStructure', {
       project: f.project,
       expectedConfigHash: f.configHash,
+      includeBodies: false,
     })
+    if (palace.revision !== status.revision || palace.configHash !== f.configHash)
+      throw memoryFailure('CAS', 'Palace viewer binding changed during capture')
     let history: KnowledgeHistory | undefined
     try {
       history = await f.request('knowledgeHistory', {
@@ -287,51 +291,105 @@ export function createPalaceViewerCoordinator(deps: {
       if (page.nextOffset !== files.length) throw Error('Palace export page mismatch')
       offset = page.nextOffset
     }
-    for (const [index, file] of files.entries()) {
-      let characterOffset = 0
-      let hash: string | undefined
-      let totalCharacters: number | undefined
-      const parts: string[] = []
+    if (files.length) {
+      let bodyOffset = 0
+      let bodyCharOffset = 0
+      let activeParts: string[] = []
+      let activeHash: string | undefined
+      let activeTotalCharacters: number | undefined
+      let activeCharsRead = 0
       while (true) {
         const page = await f.request('palaceExport', {
           project: f.project,
           expectedRevision: status.revision,
           expectedConfigHash: f.configHash,
-          offset: index,
-          path: file.path,
-          characterOffset,
+          offset: bodyOffset,
+          characterOffset: bodyCharOffset,
+          mode: 'bodies',
         })
         if (
           page.revision !== status.revision ||
           page.configHash !== f.configHash ||
-          page.path !== file.path ||
-          typeof page.text !== 'string' ||
-          !page.hash ||
-          page.totalCharacters === undefined ||
-          (hash !== undefined && hash !== page.hash) ||
-          (totalCharacters !== undefined && totalCharacters !== page.totalCharacters)
+          page.total !== files.length ||
+          !page.chunks?.length
         )
           throw Error('Palace export body mismatch')
-        hash = page.hash
-        totalCharacters = page.totalCharacters
-        parts.push(page.text)
-        if (page.nextCharacterOffset === undefined) {
-          if (characterOffset + [...page.text].length !== totalCharacters)
+        let expectedOffset = bodyOffset
+        let expectedCharOffset = bodyCharOffset
+        for (const chunk of page.chunks) {
+          const target = files[chunk.offset]
+          if (
+            !target ||
+            chunk.offset !== expectedOffset ||
+            chunk.characterOffset !== expectedCharOffset ||
+            chunk.path !== target.path
+          )
+            throw Error('Palace export body mismatch')
+          if (chunk.characterOffset === 0) {
+            activeParts = []
+            activeHash = chunk.hash
+            activeTotalCharacters = chunk.totalCharacters
+            activeCharsRead = 0
+          } else if (
+            activeHash !== chunk.hash ||
+            activeTotalCharacters !== chunk.totalCharacters ||
+            chunk.characterOffset !== activeCharsRead
+          ) {
+            throw Error('Palace export body mismatch')
+          }
+          activeParts.push(chunk.text)
+          activeCharsRead += [...chunk.text].length
+          if (activeCharsRead > chunk.totalCharacters) throw Error('Palace export body mismatch')
+          if (activeCharsRead === chunk.totalCharacters) {
+            const body = activeParts.join('')
+            if (bytes(body) !== target.bytes) throw Error('Palace export body byte mismatch')
+            target.body = body
+            target.bodyTruncated = false
+            activeParts = []
+            activeHash = undefined
+            activeTotalCharacters = undefined
+            activeCharsRead = 0
+            expectedOffset = chunk.offset + 1
+            expectedCharOffset = 0
+          } else {
+            expectedOffset = chunk.offset
+            expectedCharOffset = activeCharsRead
+          }
+        }
+        if (page.nextChunk === undefined) {
+          if (expectedOffset !== files.length || expectedCharOffset !== 0)
             throw Error('Palace export body incomplete')
           break
         }
-        if (page.nextCharacterOffset !== characterOffset + [...page.text].length)
+        if (page.nextChunk.offset !== expectedOffset || page.nextChunk.characterOffset !== expectedCharOffset)
           throw Error('Palace export body page mismatch')
-        characterOffset = page.nextCharacterOffset
+        bodyOffset = page.nextChunk.offset
+        bodyCharOffset = page.nextChunk.characterOffset
       }
-      const body = parts.join('')
-      if (bytes(body) !== file.bytes) throw Error('Palace export body byte mismatch')
-      file.body = body
-      file.bodyTruncated = false
     }
-    const finalStatus = await f.request('status', {})
+    for (const file of files) {
+      if (file.body === undefined || file.bodyTruncated !== false)
+        throw Error('Palace export body incomplete')
+    }
+    const finalVerify = await f.request('palaceExport', {
+      project: f.project,
+      expectedRevision: status.revision,
+      expectedConfigHash: f.configHash,
+      offset: 0,
+      mode: 'verify',
+    })
     const finalConfig = await f.barrier()
-    if (finalStatus.revision !== status.revision || finalConfig.configHash !== f.configHash)
+    if (
+      finalVerify.revision !== status.revision ||
+      finalVerify.configHash !== f.configHash ||
+      finalConfig.configHash !== f.configHash ||
+      finalVerify.total !== files.length ||
+      !finalVerify.ledgerDigest ||
+      !finalVerify.exportDigest ||
+      finalVerify.historyAvailable === undefined ||
+      finalVerify.historyAvailable !== (history !== undefined) ||
+      (history !== undefined && finalVerify.ledgerDigest !== history.ledgerDigest)
+    )
       throw memoryFailure('CAS', 'Palace viewer binding changed during capture')
     if (
       signal.aborted ||
@@ -378,8 +436,9 @@ export function createPalaceViewerCoordinator(deps: {
       project: f.project,
       revision: status.revision,
       configHash: f.configHash,
-      structureDigest: palace.structureDigest,
-      snapshotDigest: palace.snapshotDigest,
+      ledgerDigest: finalVerify.ledgerDigest,
+      exportDigest: finalVerify.exportDigest,
+      historyAvailable: finalVerify.historyAvailable,
       historyJson: history ? JSON.stringify(history) : undefined,
       files,
     }
@@ -413,59 +472,24 @@ export function createPalaceViewerCoordinator(deps: {
         return false
       const original = f.context.current
       f.context.current = (targets) => locallyCurrent() && original(targets)
-      const status = await f.request('status', {})
-      if (status.revision !== capture.revision) return false
-      const palace = await f.request('palaceStructure', {
+      const verify = await f.request('palaceExport', {
         project: capture.project,
+        expectedRevision: capture.revision,
         expectedConfigHash: capture.configHash,
+        offset: 0,
+        mode: 'verify',
       })
       if (
-        palace.revision !== capture.revision ||
-        palace.structureDigest !== capture.structureDigest ||
-        palace.snapshotDigest !== capture.snapshotDigest
+        verify.revision !== capture.revision ||
+        verify.configHash !== capture.configHash ||
+        verify.total !== capture.files.length ||
+        verify.ledgerDigest !== capture.ledgerDigest ||
+        verify.exportDigest !== capture.exportDigest ||
+        verify.historyAvailable !== capture.historyAvailable
       )
         return false
-      let history: KnowledgeHistory | undefined
-      try {
-        history = await f.request('knowledgeHistory', {
-          project: capture.project,
-          expectedRevision: capture.revision,
-          expectedConfigHash: capture.configHash,
-          offset: 0,
-        })
-      } catch (error) {
-        if (capture.historyJson !== undefined || memoryFailureCode(error).readInvalidation !== 'forgetting')
-          return false
-      }
-      if ((history ? JSON.stringify(history) : undefined) !== capture.historyJson) return false
-      const files: PalaceStructureFile[] = []
-      let offset = 0
-      while (true) {
-        const page = await f.request('palaceExport', {
-          project: capture.project,
-          expectedRevision: capture.revision,
-          expectedConfigHash: capture.configHash,
-          offset,
-        })
-        if (!page.files || page.revision !== capture.revision || page.configHash !== capture.configHash)
-          return false
-        files.push(...page.files)
-        if (page.nextOffset === undefined) {
-          if (files.length !== page.total) return false
-          break
-        }
-        if (page.nextOffset !== files.length) return false
-        offset = page.nextOffset
-      }
-      if (
-        JSON.stringify(files) !==
-        JSON.stringify(capture.files.map(({ body, bodyTruncated, ...file }) => file))
-      )
-        return false
-      const finalStatus = await f.request('status', {})
       const finalConfig = await f.barrier()
       if (
-        finalStatus.revision !== capture.revision ||
         finalConfig.configHash !== capture.configHash ||
         !sameSessionAnchor(ctx, capture.branch) ||
         !locallyCurrent()

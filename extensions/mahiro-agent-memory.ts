@@ -8,6 +8,9 @@ import { createAgentMemoryRouter } from '../lib/agent-memory/runtime-router.ts'
 import { memoryReadSchema } from '../lib/agent-memory/retrieval.ts'
 import { publicMemoryError } from '../lib/agent-memory/reasons.ts'
 import { reportOfflineResetFailure } from '../lib/agent-memory/offline-bootstrap.ts'
+import { formatMemoryStatus } from '../lib/agent-memory/status-format.ts'
+
+export { formatMemoryStatus }
 
 export function formatMemorySummary(diag: Record<string, unknown>): string {
   const readiness = typeof diag.readiness === 'string' ? diag.readiness : 'Unavailable'
@@ -37,7 +40,7 @@ export function formatMemorySummary(diag: Record<string, unknown>): string {
     return [
       header,
       ...(isLegacyAbi1 ? ['Warning: ABI1 (legacy) is deprecated and frozen; migrate to ABI2.'] : []),
-      'Run /mh-memory status for JSON details or /mh-memory init to set up.',
+      'Run /mh-memory status for details or /mh-memory init to set up.',
     ].join('\n')
   }
   const auto = diag.automatic === true
@@ -147,14 +150,14 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
         ].includes(subcommand)
       ) {
         ctx.ui.notify(
-          'Use /mh-memory [status|summary|menu|policy [on|off|step-count <1..100000>|compaction-event]|help|capacity|retained-preview|cleanup|retire|prepared-retire [status]|remember <text>|dream|doctor|palace [close|json]|init]. This command never enables memory or changes permissions.',
+          'Use /mh-memory [status [json]|summary|menu|policy [on|off|step-count <1..100000>|compaction-event]|help|capacity|retained-preview|cleanup|retire|prepared-retire [status]|remember <text>|dream|doctor|palace [close|json]|init]. This command never enables memory or changes permissions.',
           'warning',
         )
         return
       }
       if (subcommand === 'help') {
         ctx.ui.notify(
-          'Memory: /mh-memory status diagnoses prerequisites without requiring storage. /mh-memory capacity is the idle count-only storage diagnostic and can run after a successful status; it returns no names, paths, record bodies, or cleanup handle. A model tool turn is not idle. /mh-memory retained-preview classifies retained draft manifests without archiving, unlinking, or proving another controller is idle; safe candidates stay zero while cross-controller exclusion is unproven. /mh-memory cleanup cancels any active uncommitted primary draft, retires unpublished controller plans and ownerless prepared journals, and reclaims terminal/expired drafts, journals and unreferenced overlay blobs. /mh-memory retire permanently fences this primary memory generation and waits for its actual registered continuations, controller, publication and holds, without stopping foreground work or unrelated agents. It does not prove global root quiescence or repair uncertain operations; ABI1 and older owners report unsupported. /mh-memory prepared-retire [status] accepts only strict ownerless-prepared or locked-prepared publication evidence. With no argument it drains this capable memory generation and returns an exact offline-required target/revision handoff, without a new maintenance marker, archive, quarantine or global-quiescence claim; status only inspects. Legacy/mixed-version roots still require coordinated offline recovery. /mh-memory doctor returns engine-specific JSON diagnostics. /mh-memory palace exports one persistent private file:// ABI2 HTML snapshot containing every authorized committed Markdown body in Markdown and Raw views, bounded invocation metadata and one offset-zero history page. Captured associations are non-atomic and non-replayable; history diffs remain scoped and bounded. Exported bytes cannot be revoked by close or retirement and must be removed by the user when no longer needed. Use /mh-memory palace close to cancel an in-progress export (not delete snapshots), or /mh-memory palace json for the legacy structural/link/view/episode JSON diagnostic. /mh-memory remember [--path <memory.md>] <text> appends a concise note to the named file or system/human/notes.md. A savedProposal is retained across sessions but is not committed or active in context. /mh-memory dream dispatches background reflection on unreviewed episodes. /mh-memory init seeds non-destructive tiered v2 layout and migrates legacy blocks. agent_memory_manage status adds authorized automatic On/Off, draft/publication and latest attempt. Policy reconciliation requires current revision/config and actual process-local drain; unknown operations require owner review, not lock stealing. A private draft or writer-ready checkpoint is not publication: only the healthy parent integrates successful completion and context activates on the next request. Installation/route changes need explicit approval and a fresh session; no provider inference or credentials are resolved by status.',
+          'Memory: /mh-memory status diagnoses prerequisites without requiring storage (use /mh-memory status json for raw JSON). /mh-memory capacity is the idle count-only storage diagnostic and can run after a successful status; it returns no names, paths, record bodies, or cleanup handle. A model tool turn is not idle. /mh-memory retained-preview classifies retained draft manifests without archiving, unlinking, or proving another controller is idle; safe candidates stay zero while cross-controller exclusion is unproven. /mh-memory cleanup cancels any active uncommitted primary draft, retires unpublished controller plans and ownerless prepared journals, and reclaims terminal/expired drafts, journals and unreferenced overlay blobs. /mh-memory retire permanently fences this primary memory generation and waits for its actual registered continuations, controller, publication and holds, without stopping foreground work or unrelated agents. It does not prove global root quiescence or repair uncertain operations; ABI1 and older owners report unsupported. /mh-memory prepared-retire [status] accepts only strict ownerless-prepared or locked-prepared publication evidence. With no argument it drains this capable memory generation and returns an exact offline-required target/revision handoff, without a new maintenance marker, archive, quarantine or global-quiescence claim; status only inspects. Legacy/mixed-version roots still require coordinated offline recovery. /mh-memory doctor returns engine-specific JSON diagnostics. /mh-memory palace exports one persistent private file:// ABI2 HTML snapshot containing every authorized committed Markdown body in Markdown and Raw views, bounded invocation metadata and one offset-zero history page. Captured associations are non-atomic and non-replayable; history diffs remain scoped and bounded. Exported bytes cannot be revoked by close or retirement and must be removed by the user when no longer needed. Use /mh-memory palace close to cancel an in-progress export (not delete snapshots), or /mh-memory palace json for the legacy structural/link/view/episode JSON diagnostic. /mh-memory remember [--path <memory.md>] <text> appends a concise note to the named file or system/human/notes.md. A savedProposal is retained across sessions but is not committed or active in context. /mh-memory dream dispatches background reflection on unreviewed episodes. /mh-memory init seeds non-destructive tiered v2 layout and migrates legacy blocks. agent_memory_manage status adds authorized automatic On/Off, draft/publication and latest attempt. Policy reconciliation requires current revision/config and actual process-local drain; unknown operations require owner review, not lock stealing. A private draft or writer-ready checkpoint is not publication: only the healthy parent integrates successful completion and context activates on the next request. Installation/route changes need explicit approval and a fresh session; no provider inference or credentials are resolved by status.',
           'info',
         )
         return
@@ -200,9 +203,16 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
           )
         }
         if (subcommand === 'status') {
-          const result = await runtime.diagnose(ctx)
+          if (rest.length > 1 || (rest.length === 1 && rest[0] !== 'json')) {
+            ctx.ui.notify('Usage: /mh-memory status [json]', 'warning')
+            return
+          }
+          const result = (await runtime.diagnose(ctx)) as Record<string, unknown>
           observe('memory', result)
-          ctx.ui.notify(JSON.stringify(result, null, 2), 'info')
+          ctx.ui.notify(
+            rest[0] === 'json' ? JSON.stringify(result, null, 2) : formatMemoryStatus(result),
+            'info',
+          )
           return
         }
         if (subcommand === 'summary') {
@@ -519,7 +529,7 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
   }
   const openDiagnosticsMenu = async (ctx: any): Promise<boolean> => {
     while (ctx.mode === 'tui' && ctx.hasUI) {
-      const statusRow = 'Inspect full status JSON (/mh-memory status)'
+      const statusRow = 'Inspect full status JSON (/mh-memory status json)'
       const doctorRow = 'Run Doctor (/mh-memory doctor)'
       const cleanupRow = 'Cleanup drafts & journals (/mh-memory cleanup)'
       const capacityRow = 'Check Capacity (/mh-memory capacity) [idle only]'
@@ -534,7 +544,8 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
           {
             value: statusRow,
             label: 'Full status JSON  view',
-            description: 'Inspect complete managed memory status and policy diagnostics · /mh-memory status',
+            description:
+              'Inspect raw managed memory status and policy diagnostics JSON · /mh-memory status json',
           },
           {
             value: doctorRow,
@@ -577,7 +588,7 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
         { hint: '↑/↓ focus · Enter/Space select · Esc/← back' },
       )
       if (!choice || choice === backRow) return true
-      if (choice === statusRow) await memoryCommand.handler('status', ctx)
+      if (choice === statusRow) await memoryCommand.handler('status json', ctx)
       else if (choice === doctorRow) await memoryCommand.handler('doctor', ctx)
       else if (choice === cleanupRow) await memoryCommand.handler('cleanup', ctx)
       else if (choice === capacityRow) await memoryCommand.handler('capacity', ctx)
@@ -645,7 +656,7 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
           { hint: '↑/↓ focus · Enter/Space select · Esc/← back' },
         )
         if (!choice || choice === backHub) return true
-        if (choice === statusRow) await memoryCommand.handler('status', ctx)
+        if (choice === statusRow) await memoryCommand.handler('status json', ctx)
         else if (choice === initRow) await memoryCommand.handler('init', ctx)
         else if (choice === helpRow) await memoryCommand.handler('help', ctx)
         continue
@@ -689,7 +700,7 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
           { hint: '↑/↓ focus · Enter/Space select · Esc/← back' },
         )
         if (!choice || choice === backHub) return true
-        if (choice === statusRow) await memoryCommand.handler('status', ctx)
+        if (choice === statusRow) await memoryCommand.handler('status json', ctx)
         else if (choice === doctorRow) await memoryCommand.handler('doctor', ctx)
         else if (choice === cleanupRow) await memoryCommand.handler('cleanup', ctx)
         continue
@@ -879,7 +890,7 @@ export function activateAgentMemory(pi: ExtensionAPI, config: RuntimeConfig = {}
     pi,
     (line) => {
       const match =
-        /^\/mh-memory(?:[ \t]+(status|summary|help|doctor|capacity|retained-preview|cleanup|palace(?:[ \t]+(?:close|json))?|palace-html(?:[ \t]+close)?))?$/.exec(
+        /^\/mh-memory(?:[ \t]+(status(?:[ \t]+json)?|summary|help|doctor|capacity|retained-preview|cleanup|palace(?:[ \t]+(?:close|json))?|palace-html(?:[ \t]+close)?))?$/.exec(
           line,
         )
       return match ? (match[1] ?? '') : undefined

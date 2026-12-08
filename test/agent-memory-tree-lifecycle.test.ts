@@ -745,7 +745,7 @@ test('public status adds a bounded capacity subtype when ABI2 storage status is 
     await f.emit('session_start')
     const command = f.commands.get('mh-memory')
     assert.ok(command)
-    await command.handler('status', f.ctx)
+    await command.handler('status json', f.ctx)
     const status = JSON.parse(f.notifications.at(-1)!)
     assert.equal(status.storage, 'unavailable')
     assert.equal(status.storageReason, 'capacity')
@@ -763,6 +763,12 @@ test('public status adds a bounded capacity subtype when ABI2 storage status is 
     })
     assert.equal(status.storageCapacity.corpusReturned, false)
     assert.doesNotMatch(JSON.stringify(status), /private-invalid-record|memory-tree-|\.views/)
+    await command.handler('status', f.ctx)
+    const pretty = f.notifications.at(-1)!
+    assert.match(pretty, /Managed Memory · ▲ Needs setup/)
+    assert.match(pretty, /Capacity: status-namespace-capacity/)
+    assert.match(pretty, /journal: 65 entries/)
+    assert.doesNotMatch(pretty, /private-invalid-record|memory-tree-|\.views/)
   } finally {
     await f.close()
   }
@@ -776,7 +782,7 @@ for (const budget of ['coreBytes', 'totalBytes'] as const) {
       const config = JSON.parse(readFileSync(configPath, 'utf8'))
       writeFileSync(configPath, JSON.stringify({ ...config, [budget]: 256 }))
       await f.emit('session_start')
-      await f.commands.get('mh-memory')!.handler('status', f.ctx)
+      await f.commands.get('mh-memory')!.handler('status json', f.ctx)
       const status = JSON.parse(f.notifications.at(-1)!)
       assert.equal(status.storage, 'unavailable')
       assert.equal(status.storageReason, 'budget')
@@ -791,6 +797,11 @@ for (const budget of ['coreBytes', 'totalBytes'] as const) {
         JSON.stringify(status.budgetRecovery),
         /SYNTHETIC_TREE_CORE|memory-tree-|projects|\/memory/,
       )
+      await f.commands.get('mh-memory')!.handler('status', f.ctx)
+      const pretty = f.notifications.at(-1)!
+      assert.match(pretty, /Managed Memory · ▲ Needs setup/)
+      assert.match(pretty, /Budget recovery \(uncertified\):/)
+      assert.doesNotMatch(pretty, /SYNTHETIC_TREE_CORE|memory-tree-|projects|\/memory/)
     } finally {
       await f.close()
     }
@@ -950,7 +961,7 @@ test('terminal journal limit and overflow cutoff/full slots leave status Ready b
       await f.emit('session_start')
       const command = f.commands.get('mh-memory')
       assert.ok(command)
-      await command.handler('status', f.ctx)
+      await command.handler('status json', f.ctx)
       const status = JSON.parse(f.notifications.at(-1)!)
       assert.equal(status.readiness, 'Ready', kind)
       assert.equal(status.storage, 'authorized', kind)
@@ -1056,7 +1067,7 @@ test('explicit capacity diagnostic stays bounded and fails closed when the idle 
       await f.emit('session_start')
       const command = f.commands.get('mh-memory')
       assert.ok(command)
-      await command.handler('status', f.ctx)
+      await command.handler('status json', f.ctx)
       const status = JSON.parse(f.notifications.at(-1)!)
       assert.equal(status.storage, 'authorized')
       assert.equal(Object.hasOwn(status, 'storageCapacity'), false)
@@ -1139,12 +1150,17 @@ test('public status reads a long session from the leaf without calling getBranch
     await f.emit('session_start')
     const command = f.commands.get('mh-memory')
     assert.ok(command)
-    await command.handler('status', f.ctx)
+    await command.handler('status json', f.ctx)
     const status = JSON.parse(f.notifications.at(-1)!)
     assert.equal(status.storage, 'authorized')
     assert.equal(Object.hasOwn(status, 'storageCapacity'), false)
     assert.equal(f.branch.length, 8194)
     assert.doesNotMatch(JSON.stringify(status), /branch-8193|memory-tree-|\.views/)
+    await command.handler('status', f.ctx)
+    const pretty = f.notifications.at(-1)!
+    assert.match(pretty, /Managed Memory · ▲ Needs setup · ABI2 \(engine\)/)
+    assert.match(pretty, /Storage\s+authorized · committed-head/)
+    assert.doesNotMatch(pretty, /branch-8193|memory-tree-|\.views/)
   } finally {
     await f.close()
   }
@@ -1174,7 +1190,7 @@ test('public status accepts one appended child and rejects a sibling, rewind, or
           if (change === 'rewind') f.branch.pop()
           if (change === 'revocation') f.setGranted(false)
         },
-        () => command.handler('status', f.ctx),
+        () => command.handler('status json', f.ctx),
       )
       const status = JSON.parse(f.notifications.at(-1)!)
       if (change === 'append') {
@@ -1238,7 +1254,7 @@ test('exact invocation capture on a long session rejects a moved leaf', async ()
     assert.ok(command)
     await duringConfig(
       () => childOfLeaf(f.branch),
-      () => command.handler('status', f.ctx),
+      () => command.handler('status json', f.ctx),
     )
     const status = JSON.parse(f.notifications.at(-1)!)
     assert.equal(status.storage, 'authorized')
@@ -1269,7 +1285,7 @@ test('public capacity fallback fails closed when idle eligibility changes during
     await f.emit('session_start')
     const command = f.commands.get('mh-memory')
     assert.ok(command)
-    await command.handler('status', f.ctx)
+    await command.handler('status json', f.ctx)
     const status = JSON.parse(f.notifications.at(-1)!)
     assert.equal(status.storage, 'unavailable')
     assert.equal(status.storageReason, 'capacity')
@@ -1299,7 +1315,7 @@ test('public capacity fallback fails closed when the current leaf changes during
     await f.emit('session_start')
     const command = f.commands.get('mh-memory')
     assert.ok(command)
-    await command.handler('status', f.ctx)
+    await command.handler('status json', f.ctx)
     const status = JSON.parse(f.notifications.at(-1)!)
     assert.equal(status.storage, 'unavailable')
     assert.equal(status.storageReason, 'capacity')
@@ -1318,7 +1334,7 @@ test('public status does not attach capacity metadata to a non-capacity storage 
     await f.emit('session_start')
     const command = f.commands.get('mh-memory')
     assert.ok(command)
-    await command.handler('status', f.ctx)
+    await command.handler('status json', f.ctx)
     const status = JSON.parse(f.notifications.at(-1)!)
     assert.equal(status.storage, 'unavailable')
     assert.equal(status.storageReason, 'unknown')
@@ -2080,5 +2096,110 @@ test('agent_memory_edit sanitizes free-text and duplicate sources and /mh-memory
     )
   } finally {
     await f.close()
+  }
+})
+
+test('ABI2 Palace export uses metadata-only structure and batched body/verify RPCs for 40+ files', async () => {
+  const f = fixture(false, undefined, 524288)
+  const originalRequest = MemoryEngineController.prototype.request
+  const calls: { method: string; input: Record<string, unknown> | undefined }[] = []
+  MemoryEngineController.prototype.request = async function (
+    this: MemoryEngineController,
+    ...call: unknown[]
+  ) {
+    calls.push({
+      method: call[0] as string,
+      input: call[1] as Record<string, unknown> | undefined,
+    })
+    return originalRequest.apply(this, call as Parameters<typeof originalRequest>)
+  } as unknown as typeof originalRequest
+  try {
+    const view = f.store.createView('synthetic')
+    for (let i = 0; i < 40; i++) {
+      const name = String(i).padStart(2, '0')
+      f.store.edit(
+        view,
+        `projects/synthetic/reference/batch-${name}.md`,
+        null,
+        `# Batch ${name}\nBATCH_BODY_${name}\n`,
+      )
+    }
+    f.store.integrate(view)
+    await f.emit('session_start')
+
+    const opened = await f.runtime.openPalaceViewer(f.ctx)
+    assert.equal(statSync(opened.filePath).mode & 0o777, 0o600)
+    const html = readFileSync(opened.filePath, 'utf8')
+    assert.match(html, /BATCH_BODY_00/)
+    assert.match(html, /BATCH_BODY_39/)
+
+    const structureCalls = calls.filter((c) => c.method === 'palaceStructure')
+    const metadataCalls = calls.filter(
+      (c) => c.method === 'palaceExport' && c.input?.mode === undefined && c.input?.path === undefined,
+    )
+    const bodyBatchCalls = calls.filter((c) => c.method === 'palaceExport' && c.input?.mode === 'bodies')
+    const singleFileCalls = calls.filter((c) => c.method === 'palaceExport' && c.input?.path !== undefined)
+    const verifyCalls = calls.filter((c) => c.method === 'palaceExport' && c.input?.mode === 'verify')
+
+    assert.equal(structureCalls.length, 1)
+    assert.equal(structureCalls[0]?.input?.includeBodies, false)
+    assert.equal(metadataCalls.length, 1)
+    assert.ok(bodyBatchCalls.length >= 1 && bodyBatchCalls.length <= 9)
+    assert.equal(singleFileCalls.length, 0)
+    assert.ok(verifyCalls.length >= 2)
+  } finally {
+    MemoryEngineController.prototype.request = originalRequest
+    await f.close()
+  }
+})
+
+test('ABI2 Palace export aborts atomically without replacing snapshot when final verify sees HEAD drift or PSS revocation', async () => {
+  for (const scenario of ['head-drift', 'pss-revoked'] as const) {
+    const f = fixture(false, undefined, 524288)
+    const originalRequest = MemoryEngineController.prototype.request
+    let armed = false
+    let verifyCount = 0
+    let triggered = false
+    MemoryEngineController.prototype.request = async function (
+      this: MemoryEngineController,
+      ...call: unknown[]
+    ) {
+      const method = call[0] as string
+      const input = call[1] as Record<string, unknown> | undefined
+      if (armed && method === 'palaceExport' && input?.mode === 'verify') {
+        verifyCount++
+        if (verifyCount === 3 && !triggered) {
+          triggered = true
+          if (scenario === 'head-drift') {
+            const view = f.store.createView('synthetic')
+            f.store.edit(view, 'projects/synthetic/reference/drift.md', null, '# Drift\nDRIFT_BODY\n')
+            f.store.integrate(view)
+          } else {
+            f.setGranted(false)
+          }
+        }
+      }
+      return originalRequest.apply(this, call as Parameters<typeof originalRequest>)
+    } as unknown as typeof originalRequest
+    try {
+      await f.emit('session_start')
+      const initial = await f.runtime.openPalaceViewer(f.ctx)
+      const initialHtml = readFileSync(initial.filePath, 'utf8')
+      armed = true
+      verifyCount = 0
+      triggered = false
+      await assert.rejects(f.runtime.openPalaceViewer(f.ctx), /Palace export changed before publication/)
+      assert.equal(verifyCount, 3)
+      assert.equal(triggered, true)
+      assert.equal(readFileSync(initial.filePath, 'utf8'), initialHtml)
+      assert.deepEqual(
+        readdirSync(dirname(initial.filePath)).filter((entry) => entry.endsWith('.tmp')),
+        [],
+      )
+    } finally {
+      MemoryEngineController.prototype.request = originalRequest
+      f.setGranted(true)
+      await f.close()
+    }
   }
 })

@@ -116,13 +116,21 @@ export interface CapacityDiagnostic {
   classification: 'status-namespace-capacity' | 'non-namespace-status-capacity' | 'inconclusive'
   corpusReturned: false
 }
+export interface PalaceExportBodyChunk {
+  offset: number
+  path: string
+  hash: string
+  characterOffset: number
+  totalCharacters: number
+  text: string
+}
 export interface Operations {
   knowledgeHistory: {
     input: { project: string; expectedRevision: string; expectedConfigHash: string; offset: number }
     output: import('../knowledge-history.ts').KnowledgeHistory
   }
   palaceStructure: {
-    input: { project: string; expectedConfigHash: string }
+    input: { project: string; expectedConfigHash: string; includeBodies?: boolean }
     output: import('../palace-structure.ts').PalaceStructure
   }
   palaceExport: {
@@ -133,6 +141,7 @@ export interface Operations {
       offset: number
       path?: string
       characterOffset?: number
+      mode?: 'bodies' | 'verify'
     }
     output: {
       revision: string
@@ -145,6 +154,11 @@ export interface Operations {
       hash?: string
       totalCharacters?: number
       nextCharacterOffset?: number
+      chunks?: PalaceExportBodyChunk[]
+      nextChunk?: { offset: number; characterOffset: number }
+      ledgerDigest?: string
+      exportDigest?: string
+      historyAvailable?: boolean
     }
   }
   projection: {
@@ -367,8 +381,16 @@ export const methods: Method[] = [
 export function validateInput(method: Method, input: unknown) {
   const keys: Record<Method, string[]> = {
     knowledgeHistory: ['project', 'expectedRevision', 'expectedConfigHash', 'offset'],
-    palaceStructure: ['project', 'expectedConfigHash'],
-    palaceExport: ['project', 'expectedRevision', 'expectedConfigHash', 'offset', 'path', 'characterOffset'],
+    palaceStructure: ['project', 'expectedConfigHash', 'includeBodies'],
+    palaceExport: [
+      'project',
+      'expectedRevision',
+      'expectedConfigHash',
+      'offset',
+      'path',
+      'characterOffset',
+      'mode',
+    ],
     projection: ['project', 'shared'],
     config: [],
     capacityDiagnostic: [],
@@ -423,29 +445,38 @@ export function validateInput(method: Method, input: unknown) {
     throw Error('Invalid knowledge history input')
   if (
     method === 'palaceStructure' &&
-    (Object.keys(input).length !== 2 ||
-      typeof input.project !== 'string' ||
-      !idPattern.test(input.project) ||
-      typeof input.expectedConfigHash !== 'string' ||
-      !/^[a-f0-9]{64}$/.test(input.expectedConfigHash))
-  )
-    throw Error('Invalid Palace structure input')
-  if (
-    method === 'palaceExport' &&
     (typeof input.project !== 'string' ||
       !idPattern.test(input.project) ||
-      typeof input.expectedRevision !== 'string' ||
-      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(input.expectedRevision) ||
       typeof input.expectedConfigHash !== 'string' ||
       !/^[a-f0-9]{64}$/.test(input.expectedConfigHash) ||
-      !Number.isSafeInteger(input.offset) ||
-      (input.offset as number) < 0 ||
-      (input.path !== undefined && (typeof input.path !== 'string' || !allowedPath(input.path))) ||
-      (input.characterOffset !== undefined &&
-        (!Number.isSafeInteger(input.characterOffset) || (input.characterOffset as number) < 0)) ||
-      (input.path === undefined) !== (input.characterOffset === undefined))
+      (input.includeBodies !== undefined && typeof input.includeBodies !== 'boolean'))
   )
-    throw Error('Invalid Palace export input')
+    throw Error('Invalid Palace structure input')
+  if (method === 'palaceExport') {
+    const validCommon =
+      typeof input.project === 'string' &&
+      idPattern.test(input.project) &&
+      typeof input.expectedRevision === 'string' &&
+      /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(input.expectedRevision) &&
+      typeof input.expectedConfigHash === 'string' &&
+      /^[a-f0-9]{64}$/.test(input.expectedConfigHash) &&
+      Number.isSafeInteger(input.offset) &&
+      (input.offset as number) >= 0
+    const validMode =
+      input.mode === undefined
+        ? (input.path === undefined || (typeof input.path === 'string' && allowedPath(input.path))) &&
+          (input.characterOffset === undefined ||
+            (Number.isSafeInteger(input.characterOffset) && (input.characterOffset as number) >= 0)) &&
+          (input.path === undefined) === (input.characterOffset === undefined)
+        : input.mode === 'bodies'
+          ? input.path === undefined &&
+            Number.isSafeInteger(input.characterOffset) &&
+            (input.characterOffset as number) >= 0
+          : input.mode === 'verify'
+            ? input.offset === 0 && input.path === undefined && input.characterOffset === undefined
+            : false
+    if (!validCommon || !validMode) throw Error('Invalid Palace export input')
+  }
   if (
     ['projection', 'headRead'].includes(method) &&
     (typeof input.project !== 'string' || !idPattern.test(input.project) || typeof input.shared !== 'boolean')

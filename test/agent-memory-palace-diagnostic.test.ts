@@ -153,3 +153,226 @@ test('Palace diagnostic bounds encoded JSON independently of upstream coverage',
   p.snapshotDigest = snapshotDigest(p)
   assert.throws(() => buildPalaceDiagnostic(context(), p), /revision mismatch/)
 })
+
+test('Palace protocol validates includeBodies, 128-entry metadata pages, batched bodies, and verify mode', () => {
+  const revision = 'a'.repeat(40)
+  const configHash = 'b'.repeat(64)
+  const digestHex = 'c'.repeat(64)
+
+  const structNoBodiesInput = { project: 'project', expectedConfigHash: configHash, includeBodies: false }
+  const structBodiesInput = { project: 'project', expectedConfigHash: configHash, includeBodies: true }
+  validateInput('palaceStructure', structNoBodiesInput)
+  validateInput('palaceStructure', structBodiesInput)
+  for (const badInclude of ['false', 0, null]) {
+    assert.throws(() =>
+      validateInput('palaceStructure', {
+        project: 'project',
+        expectedConfigHash: configHash,
+        includeBodies: badInclude as unknown as boolean,
+      }),
+    )
+  }
+
+  const templateFile = palace(1).files[0]
+  const noBodiesReply = palace(2)
+  const withBodiesBase = palace(2)
+  const withBodiesFiles = [
+    {
+      path: 'Core.md',
+      layer: 'core',
+      bytes: 42,
+      protectedRetention: true,
+      alwaysLoaded: true,
+      sourcesCount: 2,
+      body: 'x'.repeat(42),
+      bodyTruncated: false,
+    },
+    {
+      path: 'index.md',
+      layer: 'index',
+      bytes: 42,
+      protectedRetention: false,
+      alwaysLoaded: true,
+      sourcesCount: 2,
+      body: 'x'.repeat(42),
+      bodyTruncated: false,
+    },
+  ]
+  const withBodiesReply: PalaceStructure = {
+    ...withBodiesBase,
+    bodyInspection: 'bounded-committed-preview',
+    structureDigest: structureDigest(withBodiesFiles),
+    files: withBodiesFiles,
+  }
+  withBodiesReply.snapshotDigest = snapshotDigest(withBodiesReply)
+  validateReply('palaceStructure', structNoBodiesInput, noBodiesReply)
+  validateReply('palaceStructure', structBodiesInput, withBodiesReply)
+  assert.throws(() => validateReply('palaceStructure', structBodiesInput, noBodiesReply))
+  assert.throws(() => validateReply('palaceStructure', structNoBodiesInput, withBodiesReply))
+
+  const metaInput = {
+    project: 'project',
+    expectedRevision: revision,
+    expectedConfigHash: configHash,
+    offset: 0,
+  }
+  validateInput('palaceExport', metaInput)
+  const meta128 = Array.from({ length: 128 }, (_, i) => ({
+    ...templateFile,
+    path: `global/entry-${String(i).padStart(4, '0')}.md`,
+  }))
+  validateReply('palaceExport', metaInput, {
+    revision,
+    configHash,
+    total: 200,
+    files: meta128,
+    nextOffset: 128,
+  })
+  assert.throws(() =>
+    validateReply('palaceExport', metaInput, {
+      revision,
+      configHash,
+      total: 200,
+      files: [...meta128, { ...templateFile, path: 'global/entry-0128.md' }],
+      nextOffset: 129,
+    }),
+  )
+
+  const bodiesInput = {
+    project: 'project',
+    expectedRevision: revision,
+    expectedConfigHash: configHash,
+    offset: 0,
+    characterOffset: 0,
+    mode: 'bodies' as const,
+  }
+  validateInput('palaceExport', bodiesInput)
+  assert.throws(() => validateInput('palaceExport', { ...bodiesInput, path: 'Core.md' }))
+  assert.throws(() => validateInput('palaceExport', { ...metaInput, mode: 'other' as never }))
+
+  validateReply('palaceExport', bodiesInput, {
+    revision,
+    configHash,
+    total: 2,
+    chunks: [
+      {
+        offset: 0,
+        path: 'Core.md',
+        hash: digestHex,
+        characterOffset: 0,
+        totalCharacters: 5,
+        text: 'hello',
+      },
+      {
+        offset: 1,
+        path: 'index.md',
+        hash: 'd'.repeat(64),
+        characterOffset: 0,
+        totalCharacters: 6,
+        text: 'wo',
+      },
+    ],
+    nextChunk: { offset: 1, characterOffset: 2 },
+  })
+  assert.throws(() =>
+    validateReply('palaceExport', bodiesInput, {
+      revision,
+      configHash,
+      total: 2,
+      chunks: [
+        {
+          offset: 0,
+          path: 'Core.md',
+          hash: digestHex,
+          characterOffset: 0,
+          totalCharacters: 5,
+          text: 'hello',
+        },
+        {
+          offset: 2,
+          path: 'index.md',
+          hash: 'd'.repeat(64),
+          characterOffset: 0,
+          totalCharacters: 6,
+          text: 'world!',
+        },
+      ],
+    }),
+  )
+  assert.throws(() =>
+    validateReply('palaceExport', bodiesInput, {
+      revision,
+      configHash,
+      total: 2,
+      chunks: [
+        {
+          offset: 0,
+          path: 'Core.md',
+          hash: digestHex,
+          characterOffset: 0,
+          totalCharacters: 200000,
+          text: 'x'.repeat(193 * 1024),
+        },
+      ],
+    }),
+  )
+  assert.throws(() =>
+    validateReply('palaceExport', bodiesInput, {
+      revision,
+      configHash,
+      total: 1,
+      chunks: [],
+      files: [],
+    } as never),
+  )
+
+  const verifyInput = {
+    project: 'project',
+    expectedRevision: revision,
+    expectedConfigHash: configHash,
+    offset: 0,
+    mode: 'verify' as const,
+  }
+  validateInput('palaceExport', verifyInput)
+  assert.throws(() => validateInput('palaceExport', { ...verifyInput, offset: 1 }))
+  assert.throws(() => validateInput('palaceExport', { ...verifyInput, path: 'Core.md' }))
+  assert.throws(() => validateInput('palaceExport', { ...verifyInput, characterOffset: 0 }))
+
+  validateReply('palaceExport', verifyInput, {
+    revision,
+    configHash,
+    total: 2,
+    ledgerDigest: digestHex,
+    exportDigest: 'd'.repeat(64),
+    historyAvailable: true,
+  })
+  validateReply('palaceExport', verifyInput, {
+    revision,
+    configHash,
+    total: 2,
+    ledgerDigest: digestHex,
+    exportDigest: 'd'.repeat(64),
+    historyAvailable: false,
+  })
+  assert.throws(() =>
+    validateReply('palaceExport', verifyInput, {
+      revision,
+      configHash,
+      total: 2,
+      ledgerDigest: digestHex,
+      exportDigest: 'd'.repeat(64),
+      historyAvailable: 'yes' as unknown as boolean,
+    }),
+  )
+  assert.throws(() =>
+    validateReply('palaceExport', verifyInput, {
+      revision,
+      configHash,
+      total: 2,
+      ledgerDigest: digestHex,
+      exportDigest: 'd'.repeat(64),
+      historyAvailable: true,
+      chunks: [],
+    }),
+  )
+})

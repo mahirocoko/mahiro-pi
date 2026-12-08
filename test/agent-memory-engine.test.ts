@@ -26,7 +26,7 @@ import {
   MemoryEngineController,
   type OperationContext,
 } from '../lib/agent-memory/engine/controller.ts'
-import { MemoryDataEngine } from '../lib/agent-memory/engine/data.ts'
+import { MemoryDataEngine, parseBatchHistoryPatches } from '../lib/agent-memory/engine/data.ts'
 import {
   type Check,
   engineEnvironment,
@@ -4304,7 +4304,7 @@ test('Palace export owner pages complete authorized metadata and committed body 
     let characterOffset = 0
     let body = ''
     while (true) {
-      const page = await f.engine.request(
+      const page: Awaited<ReturnType<typeof f.engine.request<'palaceExport'>>> = await f.engine.request(
         'palaceExport',
         { ...scope, offset: index, path: files[index].path, characterOffset },
         f.context,
@@ -5639,4 +5639,559 @@ test('post-commit repack failure never masks reconciled_committed receipt or ret
   } finally {
     await f.close()
   }
+})
+
+test('palaceStructure with includeBodies: false skips blob reads and expands metadata cap', async () => {
+  const f = fixture(0)
+  try {
+    const view = f.store.createView('project', 120000, true)
+    for (let i = 0; i < 40; i++) {
+      const name = String(i).padStart(2, '0')
+      f.store.edit(
+        view,
+        `projects/project/reference/meta-${name}.md`,
+        null,
+        `# Meta ${name}\nMETA_BODY_${name}\n`,
+        [],
+      )
+    }
+    f.store.integrate(view)
+    const { configHash } = await f.engine.request('config', {}, f.context)
+    // Warm certify() so only the metadata vs body inspection git calls differ.
+    await f.engine.request(
+      'headRead',
+      { project: 'project', shared: false, selection: { path: 'Core.md' } },
+      f.context,
+    )
+    const beforeFalse = await f.engine.request('stats', {}, f.context)
+    const metaOnly = await f.engine.request(
+      'palaceStructure',
+      { project: 'project', expectedConfigHash: configHash, includeBodies: false },
+      f.context,
+    )
+    const afterFalse = await f.engine.request('stats', {}, f.context)
+    assert.equal(metaOnly.bodyInspection, 'not-requested')
+    assert.equal(metaOnly.files.length, 42)
+    assert.deepEqual(metaOnly.output, { total: 42, returned: 42, omitted: 0, truncated: false })
+    for (const file of metaOnly.files) {
+      assert.equal('body' in file, false)
+      assert.equal('bodyTruncated' in file, false)
+    }
+    assert.deepEqual(afterFalse.blobReads, beforeFalse.blobReads)
+    assert.equal(afterFalse.gitCalls - beforeFalse.gitCalls, 4)
+
+    const withBodies = await f.engine.request(
+      'palaceStructure',
+      { project: 'project', expectedConfigHash: configHash },
+      f.context,
+    )
+    const afterTrue = await f.engine.request('stats', {}, f.context)
+    assert.equal(withBodies.bodyInspection, 'bounded-committed-preview')
+    assert.equal(withBodies.files.length, 32)
+    assert.equal(afterTrue.gitCalls - afterFalse.gitCalls, 5)
+    for (let i = 0; i < 32; i++) {
+      const m = metaOnly.files[i]!
+      const b = withBodies.files[i]!
+      assert.deepEqual(
+        {
+          path: m.path,
+          layer: m.layer,
+          bytes: m.bytes,
+          protectedRetention: m.protectedRetention,
+          alwaysLoaded: m.alwaysLoaded,
+          sourcesCount: m.sourcesCount,
+        },
+        {
+          path: b.path,
+          layer: b.layer,
+          bytes: b.bytes,
+          protectedRetention: b.protectedRetention,
+          alwaysLoaded: b.alwaysLoaded,
+          sourcesCount: b.sourcesCount,
+        },
+      )
+      assert.equal(typeof b.body, 'string')
+    }
+  } finally {
+    await f.close()
+  }
+})
+
+test('palaceExport pages 128-row metadata and streams multi-file UTF-8 bodies safely', async () => {
+  const f = fixture(0)
+  try {
+    const utf8Text = '\uFEFF# สวัสดี 🚀\nทดสอบ surrogate 😀😃😄\n'
+    const largeChunk = 'ไทย🚀abcd\n'.repeat(4700)
+    const view = f.store.createView('project', 120000, true)
+    f.store.edit(view, 'projects/project/reference/00-minimal.md', null, '\n', [])
+    f.store.edit(view, 'projects/project/reference/01-utf8.md', null, utf8Text, [])
+    for (let i = 0; i < 3; i++)
+      f.store.edit(view, `projects/project/reference/02-large-${i}.md`, null, largeChunk, [])
+    for (let i = 0; i < 37; i++) {
+      const name = String(i).padStart(2, '0')
+      f.store.edit(
+        view,
+        `projects/project/reference/03-item-${name}.md`,
+        null,
+        `# Item ${name}\nBody ${name}\n`,
+        [],
+      )
+    }
+    f.store.integrate(view)
+
+    const snapshot = f.store.snapshot()
+    const { configHash } = await f.engine.request('config', {}, f.context)
+    const meta = await f.engine.request(
+      'palaceExport',
+      { project: 'project', expectedRevision: snapshot.revision, expectedConfigHash: configHash, offset: 0 },
+      f.context,
+    )
+    assert.equal(meta.total, 44)
+    assert.equal(meta.files?.length, 44)
+    assert.equal(meta.nextOffset, undefined)
+    assert.ok(Buffer.byteLength(JSON.stringify(meta)) <= 192 * 1024)
+
+    const beforeStats = await f.engine.request('stats', {}, f.context)
+    const assembled = new Map<string, { parts: string[]; chars: number; totalChars: number; hash: string }>()
+    let next: { offset: number; characterOffset: number } | undefined = { offset: 0, characterOffset: 0 }
+    let bodyRequests = 0
+    while (next) {
+      bodyRequests++
+      const page: Awaited<ReturnType<typeof f.engine.request<'palaceExport'>>> = await f.engine.request(
+        'palaceExport',
+        {
+          project: 'project',
+          expectedRevision: snapshot.revision,
+          expectedConfigHash: configHash,
+          offset: next.offset,
+          characterOffset: next.characterOffset,
+          mode: 'bodies',
+        },
+        f.context,
+      )
+      assert.ok(Buffer.byteLength(JSON.stringify(page)) <= 192 * 1024)
+      const chunks = page.chunks ?? []
+      assert.ok(chunks.length >= 1 && chunks.length <= 32)
+      for (const chunk of chunks) {
+        assert.equal((chunk.text as unknown as { isWellFormed(): boolean }).isWellFormed(), true)
+        const existing = assembled.get(chunk.path) ?? {
+          parts: [],
+          chars: 0,
+          totalChars: chunk.totalCharacters,
+          hash: chunk.hash,
+        }
+        assert.equal(chunk.characterOffset, existing.chars)
+        assert.equal(chunk.totalCharacters, existing.totalChars)
+        assert.equal(chunk.hash, existing.hash)
+        existing.parts.push(chunk.text)
+        existing.chars += [...chunk.text].length
+        assembled.set(chunk.path, existing)
+      }
+      next = page.nextChunk
+      assert.ok(bodyRequests <= 10)
+    }
+    const afterStats = await f.engine.request('stats', {}, f.context)
+    assert.ok(afterStats.gitCalls - beforeStats.gitCalls <= 60)
+    assert.equal(assembled.size, 44)
+    for (const metaFile of meta.files!) {
+      const entry = assembled.get(metaFile.path)
+      assert.ok(entry, metaFile.path)
+      const fullText = entry.parts.join('')
+      assert.equal(entry.chars, entry.totalChars)
+      assert.equal(Buffer.byteLength(fullText), metaFile.bytes)
+      assert.equal(fullText, snapshot.files[metaFile.path]?.text)
+      assert.equal(
+        entry.hash,
+        createHash('sha1')
+          .update(`blob ${Buffer.byteLength(fullText, 'utf8')}\0`)
+          .update(fullText, 'utf8')
+          .digest('hex'),
+      )
+    }
+
+    const minIdx = meta.files!.findIndex((file) => file.path === 'projects/project/reference/00-minimal.md')
+    const utf8Idx = meta.files!.findIndex((file) => file.path === 'projects/project/reference/01-utf8.md')
+    assert.ok(minIdx >= 0 && utf8Idx >= 0)
+    for (const [offset, characterOffset] of [
+      [minIdx, 1],
+      [utf8Idx, [...utf8Text].length],
+      [utf8Idx, [...utf8Text].length + 1],
+      [44, 0],
+    ] as const) {
+      await assert.rejects(
+        f.engine.request(
+          'palaceExport',
+          {
+            project: 'project',
+            expectedRevision: snapshot.revision,
+            expectedConfigHash: configHash,
+            offset,
+            characterOffset,
+            mode: 'bodies',
+          },
+          f.context,
+        ),
+        engineError({ reason: 'unknown' }),
+      )
+    }
+  } finally {
+    await f.close()
+  }
+})
+
+test('palaceExport mode: verify checks integrity without blob reads and rejects drift/tamper', async () => {
+  const f = fixture(0)
+  try {
+    const initRev = f.store.snapshot().revision
+    const view = f.store.createView('project', 120000, true)
+    f.store.edit(view, 'reference/forgettable.md', null, '# Forgettable note\nSecret payload\n', [])
+    f.store.integrate(view)
+    const rev1 = f.store.snapshot().revision
+    const { configHash } = await f.engine.request('config', {}, f.context)
+
+    const beforeStats = await f.engine.request('stats', {}, f.context)
+    const verified = await f.engine.request(
+      'palaceExport',
+      {
+        project: 'project',
+        expectedRevision: rev1,
+        expectedConfigHash: configHash,
+        offset: 0,
+        mode: 'verify',
+      },
+      f.context,
+    )
+    const afterStats = await f.engine.request('stats', {}, f.context)
+    assert.equal(verified.total, 3)
+    assert.equal(verified.historyAvailable, true)
+    assert.match(verified.ledgerDigest ?? '', /^[a-f0-9]{64}$/)
+    assert.match(verified.exportDigest ?? '', /^[a-f0-9]{64}$/)
+    assert.deepEqual(afterStats.blobReads, beforeStats.blobReads)
+    assert.equal(afterStats.certifications, beforeStats.certifications)
+    assert.equal(afterStats.gitCalls - beforeStats.gitCalls, 6)
+
+    const repeated = await f.engine.request(
+      'palaceExport',
+      {
+        project: 'project',
+        expectedRevision: rev1,
+        expectedConfigHash: configHash,
+        offset: 0,
+        mode: 'verify',
+      },
+      f.context,
+    )
+    assert.deepEqual(repeated, verified)
+
+    await assert.rejects(
+      f.engine.request(
+        'palaceExport',
+        {
+          project: 'project',
+          expectedRevision: initRev,
+          expectedConfigHash: configHash,
+          offset: 0,
+          mode: 'verify',
+        },
+        f.context,
+      ),
+      engineError({ reason: 'CAS' }),
+    )
+    await assert.rejects(
+      f.engine.request(
+        'palaceExport',
+        {
+          project: 'project',
+          expectedRevision: rev1,
+          expectedConfigHash: '0'.repeat(64),
+          offset: 0,
+          mode: 'verify',
+        },
+        f.context,
+      ),
+      engineError({ reason: 'CAS' }),
+    )
+    await assert.rejects(
+      f.engine.request(
+        'palaceExport',
+        {
+          project: 'project',
+          expectedRevision: rev1,
+          expectedConfigHash: configHash,
+          offset: 0,
+          mode: 'verify',
+        },
+        { current: () => false },
+      ),
+      /Current parent authority required/,
+    )
+    await assert.rejects(
+      f.engine.request(
+        'palaceExport',
+        {
+          project: 'project',
+          expectedRevision: rev1,
+          expectedConfigHash: configHash,
+          offset: 0,
+          mode: 'verify',
+        },
+        { current: (targets) => !targets.logical.includes('reference/forgettable.md') },
+      ),
+      engineError({ reason: 'unknown', failureStage: 'target-authority' }),
+    )
+
+    writeFileSync(join(f.root, '.git', 'shallow'), `${rev1}\n`)
+    try {
+      await assert.rejects(
+        f.engine.request(
+          'palaceExport',
+          {
+            project: 'project',
+            expectedRevision: rev1,
+            expectedConfigHash: configHash,
+            offset: 0,
+            mode: 'verify',
+          },
+          f.context,
+        ),
+        engineError({ reason: 'unknown' }),
+      )
+    } finally {
+      rmSync(join(f.root, '.git', 'shallow'), { force: true })
+    }
+
+    f.git('replace', rev1, initRev)
+    try {
+      await assert.rejects(
+        f.engine.request(
+          'palaceExport',
+          {
+            project: 'project',
+            expectedRevision: rev1,
+            expectedConfigHash: configHash,
+            offset: 0,
+            mode: 'verify',
+          },
+          f.context,
+        ),
+        engineError({ reason: 'unknown' }),
+      )
+    } finally {
+      f.git('replace', '-d', rev1)
+    }
+
+    mkdirSync(join(f.root, '.git', 'info'), { recursive: true })
+    writeFileSync(join(f.root, '.git', 'info', 'grafts'), `${rev1} ${initRev}\n`)
+    try {
+      await assert.rejects(
+        f.engine.request(
+          'palaceExport',
+          {
+            project: 'project',
+            expectedRevision: rev1,
+            expectedConfigHash: configHash,
+            offset: 0,
+            mode: 'verify',
+          },
+          f.context,
+        ),
+        engineError({ reason: 'unknown' }),
+      )
+    } finally {
+      rmSync(join(f.root, '.git', 'info', 'grafts'), { force: true })
+    }
+
+    f.store.forget(rev1, ['reference/forgettable.md'], [], 'project')
+    const rev2 = f.store.snapshot().revision
+    const afterForget = await f.engine.request(
+      'palaceExport',
+      {
+        project: 'project',
+        expectedRevision: rev2,
+        expectedConfigHash: configHash,
+        offset: 0,
+        mode: 'verify',
+      },
+      f.context,
+    )
+    assert.equal(afterForget.total, 2)
+    assert.equal(afterForget.historyAvailable, false)
+    assert.notEqual(afterForget.exportDigest, verified.exportDigest)
+    assert.notEqual(afterForget.ledgerDigest, verified.ledgerDigest)
+  } finally {
+    await f.close()
+  }
+})
+
+test('knowledgeHistory batches multi-commit patches, bisects over stdout ceiling, and validates sentinels', async () => {
+  const f1 = fixture(0)
+  let f1Delta = 0
+  try {
+    for (let i = 0; i < 16; i++) {
+      const view = f1.store.createView('project', 120000, true)
+      if (i % 3 === 0) {
+        f1.store.edit(
+          view,
+          `projects/project/reference/hist-${i}-a.md`,
+          null,
+          `# Hist ${i} A\nline ${i}\n`,
+          [],
+        )
+        f1.store.edit(
+          view,
+          `projects/project/reference/hist-${i}-b.md`,
+          null,
+          `# Hist ${i} B\nline ${i}\n`,
+          [],
+        )
+      } else if (i % 3 === 1) {
+        const prev = `projects/project/reference/hist-${i - 1}-a.md`
+        const curHash = createHash('sha256').update(f1.store.snapshot().files[prev]!.text).digest('hex')
+        f1.store.edit(view, prev, curHash, `# Hist ${i - 1} A updated\nline ${i}\n`, [])
+      } else {
+        const victim = `projects/project/reference/hist-${i - 2}-b.md`
+        const curHash = createHash('sha256').update(f1.store.snapshot().files[victim]!.text).digest('hex')
+        f1.store.edit(view, victim, curHash, null, [])
+      }
+      f1.store.integrate(view)
+    }
+    const rev1 = f1.store.snapshot().revision
+    const { configHash } = await f1.engine.request('config', {}, f1.context)
+    const beforeStats = await f1.engine.request('stats', {}, f1.context)
+    const history = await f1.engine.request(
+      'knowledgeHistory',
+      { project: 'project', expectedRevision: rev1, expectedConfigHash: configHash, offset: 0 },
+      f1.context,
+    )
+    const afterStats = await f1.engine.request('stats', {}, f1.context)
+    f1Delta = afterStats.gitCalls - beforeStats.gitCalls
+    assert.equal(history.entries.length, 17)
+    assert.ok(f1Delta <= 16)
+    assert.ok(
+      history.entries.some(
+        (entry) =>
+          (entry.diff ?? '').includes('--- projects/project/reference/hist-') &&
+          (entry.diff ?? '').includes('-# Hist '),
+      ),
+    )
+    assert.ok(
+      history.entries.every(
+        (entry) =>
+          !(entry.diff ?? '').includes('deleted file mode') && !(entry.diff ?? '').includes('diff --git '),
+      ),
+    )
+    assert.ok(
+      history.entries.some((entry) => entry.changedFiles === 2 && (entry.diff ?? '').includes('-a.md')),
+    )
+  } finally {
+    await f1.close()
+  }
+
+  const f2 = fixture(0)
+  try {
+    const mkBody = (commitIdx: number) =>
+      Array.from({ length: 3000 }, (_, lineIdx) => `line-${commitIdx}-${lineIdx}-${'x'.repeat(50)}\n`).join(
+        '',
+      )
+    const addView = f2.store.createView('project', 120000, true)
+    f2.store.edit(addView, 'projects/project/reference/big.md', null, mkBody(0), [])
+    f2.store.integrate(addView)
+    for (let c = 1; c <= 13; c++) {
+      const prevHash = createHash('sha256')
+        .update(f2.store.snapshot().files['projects/project/reference/big.md']!.text)
+        .digest('hex')
+      const updView = f2.store.createView('project', 120000, true)
+      f2.store.edit(updView, 'projects/project/reference/big.md', prevHash, mkBody(c), [])
+      f2.store.integrate(updView)
+    }
+    const rev2 = f2.store.snapshot().revision
+    const { configHash } = await f2.engine.request('config', {}, f2.context)
+    const beforeBisect = await f2.engine.request('stats', {}, f2.context)
+    const bisectHistory = await f2.engine.request(
+      'knowledgeHistory',
+      { project: 'project', expectedRevision: rev2, expectedConfigHash: configHash, offset: 0 },
+      f2.context,
+    )
+    const afterBisect = await f2.engine.request('stats', {}, f2.context)
+    const delta = afterBisect.gitCalls - beforeBisect.gitCalls
+    assert.equal(bisectHistory.entries.length, 15)
+    assert.ok(delta > f1Delta && delta < 40, `unexpected gitCalls delta: ${delta} (f1=${f1Delta})`)
+    for (const entry of bisectHistory.entries.slice(0, 13)) {
+      assert.ok((entry.diff ?? '').length > 0)
+      assert.equal(entry.diffTruncated, true)
+    }
+  } finally {
+    await f2.close()
+  }
+
+  const revA = 'a'.repeat(40)
+  const revB = 'b'.repeat(40)
+  const meta = (revision: string, paths: string[]) => ({ entry: { revision }, details: { paths } })
+  assert.deepEqual(parseBatchHistoryPatches(Buffer.alloc(0), []), [])
+  assert.throws(() => parseBatchHistoryPatches(Buffer.from('x', 'utf8'), []), /Knowledge history unavailable/)
+  assert.throws(
+    () => parseBatchHistoryPatches(Buffer.alloc(0), [meta(revA, ['Core.md'])]),
+    /Knowledge history unavailable/,
+  )
+  assert.throws(
+    () => parseBatchHistoryPatches(Buffer.from('no header\n', 'utf8'), [meta(revA, ['Core.md'])]),
+    /Knowledge history unavailable/,
+  )
+  assert.throws(
+    () =>
+      parseBatchHistoryPatches(
+        Buffer.from(`\0COMMIT:${revB}\0\ndiff --git a/Core.md b/Core.md\n+ok\n`, 'utf8'),
+        [meta(revA, ['Core.md'])],
+      ),
+    /Knowledge history unavailable/,
+  )
+  assert.throws(
+    () =>
+      parseBatchHistoryPatches(
+        Buffer.from(`\0COMMIT:${revA}\0\n\0COMMIT:${revA}\0\ndiff --git a/Core.md b/Core.md\n+ok\n`, 'utf8'),
+        [meta(revA, ['Core.md'])],
+      ),
+    /Knowledge history unavailable/,
+  )
+  assert.throws(
+    () =>
+      parseBatchHistoryPatches(
+        Buffer.from(`\0COMMIT:${revA}\0\ndiff --git a/Core.md b/Core.md\n\0COMMIT:${revB}\0\n`, 'utf8'),
+        [meta(revA, ['Core.md'])],
+      ),
+    /Knowledge history unavailable/,
+  )
+  assert.throws(
+    () =>
+      parseBatchHistoryPatches(
+        Buffer.from(`\0COMMIT:${revA}\0\ndiff --git a/Core.md b/Core.md\n+ok\n`, 'utf8'),
+        [meta(revA, ['Core.md']), meta(revB, ['Core.md'])],
+      ),
+    /Knowledge history unavailable/,
+  )
+  const validRaw = Buffer.from(
+    `\0COMMIT:${revA}\0\n` +
+      'diff --git a/projects/project/reference/a.md b/projects/project/reference/a.md\n' +
+      'index 1111111..2222222 100644\n' +
+      '--- a/projects/project/reference/a.md\n' +
+      '+++ b/projects/project/reference/a.md\n' +
+      '@@ -1 +1 @@\n' +
+      '-old\n' +
+      '+new\n' +
+      '\\ No newline at end of file\n' +
+      `\0COMMIT:${revB}\0\n` +
+      'diff --git a/Core.md b/Core.md\n' +
+      '+++ b/Core.md\n' +
+      '@@ -0,0 +1 @@\n' +
+      '+line\n',
+    'utf8',
+  )
+  const parsed = parseBatchHistoryPatches(validRaw, [
+    meta(revA, ['projects/project/reference/a.md']),
+    meta(revB, ['Core.md']),
+  ])
+  assert.equal(parsed.length, 2)
+  assert.match(parsed[0]!.join('\n'), /\\ No newline at end of file/)
+  assert.doesNotMatch(parsed[0]!.join('\n'), /diff --git|index /)
+  assert.match(parsed[1]!.join('\n'), /\+line/)
 })

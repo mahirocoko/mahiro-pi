@@ -78,6 +78,7 @@ import type {
   Method,
   Operations,
   Output,
+  PalaceExportBodyChunk,
   Plan,
   Receipt,
   Stage,
@@ -232,6 +233,100 @@ export class MemoryDataEngine {
   }
   private async ledger(revision: string) {
     return parseLedger(await this.git(['show', `${revision}:.memory.json`], ['.memory.json']))
+  }
+  private async checkHistorySemantics() {
+    const shallow = await this.gitBytes(['--no-replace-objects', 'rev-parse', '--is-shallow-repository'])
+    const replace = await this.gitBytes([
+      '--no-replace-objects',
+      'for-each-ref',
+      '--format=%(refname)',
+      'refs/replace/',
+    ])
+    if (!shallow.equals(Buffer.from('false\n')) || replace.length)
+      throw memoryFailure('unknown', 'History unavailable')
+    const grafts = join(this.root, '.git', 'info', 'grafts')
+    await this.gate([grafts])
+    try {
+      const stat = await lstat(grafts)
+      if (!stat.isFile() || stat.size !== 0) throw memoryFailure('unknown', 'History unavailable')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+  }
+  private async fetchHistoryPatches(
+    items: readonly { entry: { revision: string; parent: string | null }; details: { paths: string[] } }[],
+  ): Promise<Map<string, string[]>> {
+    const patches = new Map<string, string[]>()
+    const chunks: (typeof items)[number][][] = []
+    let currentChunk: (typeof items)[number][] = []
+    let currentPaths = new Set<string>()
+    for (const item of items) {
+      if (!currentChunk.length) {
+        currentChunk.push(item)
+        for (const path of item.details.paths) currentPaths.add(path)
+        continue
+      }
+      const combined = new Set(currentPaths)
+      for (const path of item.details.paths) combined.add(path)
+      if (combined.size > 128) {
+        chunks.push(currentChunk)
+        currentChunk = [item]
+        currentPaths = new Set(item.details.paths)
+      } else {
+        currentChunk.push(item)
+        currentPaths = combined
+      }
+    }
+    if (currentChunk.length) chunks.push(currentChunk)
+    const runChunk = async (chunk: (typeof items)[number][]): Promise<void> => {
+      const unionPaths = [...new Set(chunk.flatMap((item) => item.details.paths))].sort()
+      try {
+        // No external diff/textconv helpers, rename/copy headers, or caller-supplied Git arguments.
+        const raw = await this.gitBytes(
+          [
+            '--no-replace-objects',
+            'diff-tree',
+            '--stdin',
+            '--root',
+            '--always',
+            '-r',
+            '-p',
+            '--no-ext-diff',
+            '--no-textconv',
+            '--no-renames',
+            '--no-color',
+            '--format=tformat:%x00COMMIT:%H%x00',
+            '--',
+            ...unionPaths,
+          ],
+          unionPaths,
+          `${chunk
+            .map((item) =>
+              item.entry.parent ? `${item.entry.revision} ${item.entry.parent}` : item.entry.revision,
+            )
+            .join('\n')}\n`,
+        )
+        const parsed = parseBatchHistoryPatches(raw, chunk)
+        for (const [index, item] of chunk.entries()) patches.set(item.entry.revision, parsed[index])
+      } catch (error) {
+        // Only split when runGit hit its bounded output ceiling on a multi-commit chunk;
+        // never swallow PSS gate denials, aborts, or invalid-repo errors.
+        if (
+          chunk.length > 1 &&
+          !this.signal?.aborted &&
+          error instanceof Error &&
+          /^Git failed \(/.test(error.message)
+        ) {
+          const mid = Math.floor(chunk.length / 2)
+          await runChunk(chunk.slice(0, mid))
+          await runChunk(chunk.slice(mid))
+          return
+        }
+        throw error
+      }
+    }
+    for (const chunk of chunks) await runChunk(chunk)
+    return patches
   }
   private async body(path: string, ref: Ref | Overlay) {
     let text: string
@@ -2349,30 +2444,7 @@ export class MemoryDataEngine {
             throw memoryFailure('unknown', 'History unavailable', 'forgetting')
           return createHash('sha256').update(raw).digest('hex')
         }
-        const semantics = async () => {
-          const shallow = await this.gitBytes([
-            '--no-replace-objects',
-            'rev-parse',
-            '--is-shallow-repository',
-          ])
-          const replace = await this.gitBytes([
-            '--no-replace-objects',
-            'for-each-ref',
-            '--format=%(refname)',
-            'refs/replace/',
-          ])
-          if (!shallow.equals(Buffer.from('false\n')) || replace.length)
-            throw memoryFailure('unknown', 'History unavailable')
-          const grafts = join(this.root, '.git', 'info', 'grafts')
-          await this.gate([grafts])
-          try {
-            const stat = await lstat(grafts)
-            if (!stat.isFile() || stat.size !== 0) throw memoryFailure('unknown', 'History unavailable')
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-          }
-        }
-        await semantics()
+        await this.checkHistorySemantics()
         const ledgerDigest = await readLedger()
         const raw = await this.gitBytes([
           '--no-replace-objects',
@@ -2415,64 +2487,18 @@ export class MemoryDataEngine {
           )
           const subjects = parseBatchHistorySubjects(rawSubjects, selectedEntries)
           const pathLists = parseBatchHistoryTreePaths(rawTreeDiffs, selectedEntries)
-          for (const [idx, entry] of selectedEntries.entries()) {
-            const details = historyClassification(subjects[idx], pathLists[idx], args.project)
-            const filePatches: string[] = []
-            if (!details.redacted && details.paths.length) {
-              // No external diff/textconv helpers, rename/copy headers, or caller-supplied Git arguments.
-              const rawPatch = await this.gitBytes(
-                [
-                  '--no-replace-objects',
-                  'diff-tree',
-                  '--no-commit-id',
-                  '-r',
-                  '-p',
-                  '--no-ext-diff',
-                  '--no-textconv',
-                  '--no-renames',
-                  '--no-color',
-                  ...(entry.parent ? [entry.parent, entry.revision] : ['--root', entry.revision]),
-                  '--',
-                  ...details.paths,
-                ],
-                details.paths,
-              )
-              // Retain only canonical in-scope file headers and hunks; raw Git/helper metadata never leaves.
-              const allowed = new Set(details.paths)
-              let currentFilePatch = ''
-              let inHunk = false
-              let pendingHeader = ''
-              for (const line of rawPatch.toString('utf8').split('\n')) {
-                if (line.startsWith('diff --git ')) {
-                  if (currentFilePatch) {
-                    filePatches.push(currentFilePatch)
-                    currentFilePatch = ''
-                  }
-                  inHunk = false
-                  pendingHeader = ''
-                  continue
-                }
-                if (!inHunk && line.startsWith('--- a/')) {
-                  const candidate = line.slice(6)
-                  if (allowed.has(candidate)) pendingHeader = `--- ${candidate}\n`
-                  continue
-                }
-                if (!inHunk && line.startsWith('+++ b/')) {
-                  const candidate = line.slice(6)
-                  if (allowed.has(candidate)) pendingHeader = `+++ ${candidate}\n`
-                  continue
-                }
-                if (line.startsWith('@@ ')) {
-                  inHunk = true
-                  if (pendingHeader) {
-                    currentFilePatch += pendingHeader
-                    pendingHeader = ''
-                  }
-                }
-                if (inHunk && /^(?:@@ |[ +\\-])/.test(line)) currentFilePatch += `${line}\n`
-              }
-              if (currentFilePatch) filePatches.push(currentFilePatch)
-            }
+          const classified = selectedEntries.map((entry, idx) => ({
+            entry,
+            details: historyClassification(subjects[idx], pathLists[idx], args.project),
+          }))
+          const patchTargets = classified.filter(
+            (item) => !item.details.redacted && item.details.paths.length,
+          )
+          const patchMap = patchTargets.length
+            ? await this.fetchHistoryPatches(patchTargets)
+            : new Map<string, string[]>()
+          for (const { entry, details } of classified) {
+            const filePatches = patchMap.get(entry.revision) ?? []
             const patch = filePatches.join('')
             stagedEntries.push({
               entry,
@@ -2563,7 +2589,7 @@ export class MemoryDataEngine {
           target.diff = utf8Preview(target.diff ?? '', Math.floor(current / 2))
           target.diffTruncated = true
         }
-        await semantics()
+        await this.checkHistorySemantics()
         // Sequential endpoint observations, not an atomic snapshot or ABA protection.
         if ((await this.config()).configHash !== configHash)
           throw memoryFailure('CAS', 'History configuration changed')
@@ -2577,6 +2603,70 @@ export class MemoryDataEngine {
         const { config, configHash } = await this.config()
         if (configHash !== args.expectedConfigHash || !config.projects.some((p) => p.id === args.project))
           throw memoryFailure('CAS', 'Palace export configuration changed')
+        if (args.mode === 'verify') {
+          const revision = (await this.git(['--no-replace-objects', 'rev-parse', '--verify', 'HEAD'])).trim()
+          if (!revisionPattern.test(revision)) throw Error('Invalid memory revision')
+          if (revision !== args.expectedRevision) throw memoryFailure('CAS', 'Palace export revision changed')
+          await this.checkHistorySemantics()
+          const rawLedger = await this.gitBytes(
+            ['--no-replace-objects', 'show', `${revision}:.memory.json`],
+            ['.memory.json'],
+          )
+          const ledgerDigest = createHash('sha256').update(rawLedger).digest('hex')
+          const ledger = parseLedger(rawLedger.toString('utf8'))
+          const tree = await this.git(['--no-replace-objects', 'ls-tree', '-rlz', revision])
+          const seenPaths = new Set<string>()
+          let totalBytes = 0
+          for (const entry of tree.split('\0')) {
+            if (!entry) continue
+            const match = /^(100644|100755) blob ([a-f0-9]{40,64}) +([0-9]+)\t(.+)$/.exec(entry)
+            if (!match || !Object.hasOwn(ledger.sources, match[4])) continue
+            const [, , , sizeString, path] = match
+            const size = Number(sizeString)
+            if (!allowedPath(path) || !Number.isSafeInteger(size) || seenPaths.has(path))
+              throw memoryFailure('unknown', 'Invalid memory tree entry', undefined, 'certify-tree')
+            if (size > fileLimit(path, config))
+              throw memoryFailure('budget', 'Memory file budget exceeded', undefined, 'certify-file-budget')
+            seenPaths.add(path)
+            totalBytes += size
+          }
+          if (seenPaths.size !== Object.keys(ledger.sources).length)
+            throw memoryFailure('unknown', 'Invalid memory layout', undefined, 'certify-tree')
+          if (totalBytes > config.totalBytes)
+            throw memoryFailure('budget', 'Memory total budget exceeded', undefined, 'certify-total-budget')
+          const ledgerPaths = [...seenPaths]
+          const exportPaths = ledgerPaths
+            .filter((p) => palaceExportPath(p, args.project) && !suppressed(ledger, p, ledger.sources[p]))
+            .sort()
+          const gatePaths = ledgerPaths
+            .filter(
+              (p) =>
+                (palaceExportPath(p, args.project) || palaceScopedPath(p, args.project)) &&
+                !suppressed(ledger, p, ledger.sources[p]),
+            )
+            .sort()
+          await this.gate(
+            gatePaths.map((p) => join(this.root, p)),
+            gatePaths,
+          )
+          const historyAvailable = !ledger.forgottenPaths.length && !ledger.forgottenSources.length
+          const exportDigest = digest(
+            JSON.stringify([1, revision, configHash, args.project, ledgerDigest, exportPaths]),
+          )
+          const afterRevision = (
+            await this.git(['--no-replace-objects', 'rev-parse', '--verify', 'HEAD'])
+          ).trim()
+          if ((await this.config()).configHash !== configHash || afterRevision !== revision)
+            throw memoryFailure('CAS', 'Palace export state changed')
+          return {
+            revision,
+            configHash,
+            total: exportPaths.length,
+            ledgerDigest,
+            exportDigest,
+            historyAvailable,
+          }
+        }
         const base = await this.certify(config, configHash)
         if (base.revision !== args.expectedRevision)
           throw memoryFailure('CAS', 'Palace export revision changed')
@@ -2585,53 +2675,171 @@ export class MemoryDataEngine {
             (p) => palaceExportPath(p, args.project) && !suppressed(base.ledger, p, base.refs[p].sources),
           )
           .sort()
-        const selected = args.path === undefined ? paths.slice(args.offset, args.offset + 16) : [args.path]
-        if (args.path !== undefined && paths[args.offset] !== args.path)
-          throw Error('Palace export path not in authorized selection')
-        await this.gate(
-          selected.map((p) => join(this.root, p)),
-          selected,
-        )
         let result: Output<'palaceExport'>
-        if (args.path === undefined) {
-          result = {
-            revision: base.revision,
-            configHash,
-            total: paths.length,
-            files: selected.map((path) => ({
-              path,
-              layer: palaceLayerFor(path),
-              bytes: base.refs[path].size,
-              protectedRetention: isProtectedRetentionPath(path),
-              alwaysLoaded:
-                path === 'Core.md' || path === 'index.md' || isAlwaysLoadedTieredPath(path, args.project),
-              sourcesCount: base.refs[path].sources.length,
-            })),
-            ...(args.offset + selected.length < paths.length
-              ? { nextOffset: args.offset + selected.length }
-              : {}),
+        if (args.mode === 'bodies') {
+          const maxReplyBytes = 192 * 1024
+          const startCharacterOffset = args.characterOffset ?? 0
+          if (!paths.length) {
+            if (args.offset !== 0 || startCharacterOffset !== 0) throw Error('Palace export offset invalid')
+            await this.gate([], [])
+            result = { revision: base.revision, configHash, total: 0, chunks: [] }
+          } else {
+            if (args.offset < 0 || args.offset >= paths.length) throw Error('Palace export offset invalid')
+            const candidates: { index: number; path: string; oid: string; size: number }[] = []
+            let rawBytes = 0
+            for (let idx = args.offset; idx < paths.length; idx++) {
+              const path = paths[idx]
+              const ref = base.refs[path]
+              if (
+                candidates.length > 0 &&
+                (candidates.length >= gitBlobLimits.entries || rawBytes + ref.size > 160 * 1024)
+              )
+                break
+              candidates.push({ index: idx, path, oid: ref.oid, size: ref.size })
+              rawBytes += ref.size
+            }
+            await this.gate(
+              candidates.map((entry) => join(this.root, entry.path)),
+              candidates.map((entry) => entry.path),
+            )
+            const rawBatch = await this.gitBytes(
+              ['--no-replace-objects', 'cat-file', '--batch'],
+              candidates.map((entry) => entry.path),
+              candidates.map((entry) => `${entry.oid}\n`).join(''),
+            )
+            const candidateTexts = parseGitBlobs(rawBatch, candidates)
+            const chunks: PalaceExportBodyChunk[] = []
+            const envelopeBytes = (nextChunks: PalaceExportBodyChunk[]) =>
+              bytes(
+                JSON.stringify({
+                  revision: base.revision,
+                  configHash,
+                  total: paths.length,
+                  chunks: nextChunks,
+                  nextChunk: { offset: paths.length, characterOffset: limits.file },
+                }),
+              )
+            let nextChunk: { offset: number; characterOffset: number } | undefined
+            for (const [candidateIdx, entry] of candidates.entries()) {
+              const text = candidateTexts[candidateIdx]
+              if (bytes(text) !== entry.size) throw Error('Palace export body byte mismatch')
+              const points = [...text]
+              const start = candidateIdx === 0 ? startCharacterOffset : 0
+              if (start < 0 || start > points.length || (start === points.length && points.length > 0))
+                throw Error('Palace export offset invalid')
+              const fullText = points.slice(start).join('')
+              const fullChunk: PalaceExportBodyChunk = {
+                offset: entry.index,
+                path: entry.path,
+                hash: entry.oid,
+                characterOffset: start,
+                totalCharacters: points.length,
+                text: fullText,
+              }
+              if (envelopeBytes([...chunks, fullChunk]) <= maxReplyBytes) {
+                chunks.push(fullChunk)
+                continue
+              }
+              const remainingBudget = maxReplyBytes - envelopeBytes(chunks)
+              if (chunks.length > 0 && remainingBudget < 8192) {
+                nextChunk = { offset: entry.index, characterOffset: 0 }
+                break
+              }
+              let low = start + 1
+              let high = points.length - 1
+              let best = start
+              while (low <= high) {
+                const mid = Math.floor((low + high) / 2)
+                const partialChunk: PalaceExportBodyChunk = {
+                  ...fullChunk,
+                  text: points.slice(start, mid).join(''),
+                }
+                if (envelopeBytes([...chunks, partialChunk]) <= maxReplyBytes) {
+                  best = mid
+                  low = mid + 1
+                } else {
+                  high = mid - 1
+                }
+              }
+              if (best === start) {
+                if (chunks.length > 0) {
+                  nextChunk = { offset: entry.index, characterOffset: 0 }
+                  break
+                }
+                throw Error('Palace export exceeds bound')
+              }
+              chunks.push({ ...fullChunk, text: points.slice(start, best).join('') })
+              nextChunk = { offset: entry.index, characterOffset: best }
+              break
+            }
+            if (!nextChunk && chunks.length) {
+              const nextOffset = chunks[chunks.length - 1].offset + 1
+              if (nextOffset < paths.length) nextChunk = { offset: nextOffset, characterOffset: 0 }
+            }
+            result = {
+              revision: base.revision,
+              configHash,
+              total: paths.length,
+              chunks,
+              ...(nextChunk ? { nextChunk } : {}),
+            }
+            if (bytes(JSON.stringify(result)) > maxReplyBytes) throw Error('Palace export exceeds bound')
           }
         } else {
-          const raw = await this.gitBytes(
-            ['--no-replace-objects', 'cat-file', 'blob', base.refs[args.path].oid],
-            [args.path],
+          const selected = args.path === undefined ? paths.slice(args.offset, args.offset + 128) : [args.path]
+          if (args.path !== undefined && paths[args.offset] !== args.path)
+            throw Error('Palace export path not in authorized selection')
+          await this.gate(
+            selected.map((p) => join(this.root, p)),
+            selected,
           )
-          const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw)
-          if (Buffer.byteLength(text) !== base.refs[args.path].size)
-            throw Error('Palace export body byte mismatch')
-          const points = [...text]
-          const start = args.characterOffset!
-          if (start > points.length) throw Error('Palace export offset invalid')
-          const end = Math.min(points.length, start + 2048)
-          result = {
-            revision: base.revision,
-            configHash,
-            total: paths.length,
-            path: args.path,
-            text: points.slice(start, end).join(''),
-            hash: base.refs[args.path].oid,
-            totalCharacters: points.length,
-            ...(end < points.length ? { nextCharacterOffset: end } : {}),
+          if (args.path === undefined) {
+            let pagePaths = selected
+            const buildMetadataPage = (subset: string[]): Output<'palaceExport'> => ({
+              revision: base.revision,
+              configHash,
+              total: paths.length,
+              files: subset.map((path) => ({
+                path,
+                layer: palaceLayerFor(path),
+                bytes: base.refs[path].size,
+                protectedRetention: isProtectedRetentionPath(path),
+                alwaysLoaded:
+                  path === 'Core.md' || path === 'index.md' || isAlwaysLoadedTieredPath(path, args.project),
+                sourcesCount: base.refs[path].sources.length,
+              })),
+              ...(args.offset + subset.length < paths.length
+                ? { nextOffset: args.offset + subset.length }
+                : {}),
+            })
+            result = buildMetadataPage(pagePaths)
+            while (bytes(JSON.stringify(result)) > 192 * 1024) {
+              if (pagePaths.length <= 1) throw Error('Palace export exceeds bound')
+              pagePaths = pagePaths.slice(0, pagePaths.length - 1)
+              result = buildMetadataPage(pagePaths)
+            }
+          } else {
+            const raw = await this.gitBytes(
+              ['--no-replace-objects', 'cat-file', 'blob', base.refs[args.path].oid],
+              [args.path],
+            )
+            const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw)
+            if (Buffer.byteLength(text) !== base.refs[args.path].size)
+              throw Error('Palace export body byte mismatch')
+            const points = [...text]
+            const start = args.characterOffset!
+            if (start > points.length) throw Error('Palace export offset invalid')
+            const end = Math.min(points.length, start + 2048)
+            result = {
+              revision: base.revision,
+              configHash,
+              total: paths.length,
+              path: args.path,
+              text: points.slice(start, end).join(''),
+              hash: base.refs[args.path].oid,
+              totalCharacters: points.length,
+              ...(end < points.length ? { nextCharacterOffset: end } : {}),
+            }
           }
         }
         if ((await this.config()).configHash !== configHash || (await this.head()) !== base.revision)
@@ -2663,6 +2871,7 @@ export class MemoryDataEngine {
             path === 'Core.md' || path === 'index.md' || isAlwaysLoadedTieredPath(path, args.project),
           sourcesCount: base.refs[path].sources.length,
         }))
+        const includeBodies = args.includeBodies !== false
         const result: PalaceStructure = {
           version: 1,
           revision: base.revision,
@@ -2670,43 +2879,47 @@ export class MemoryDataEngine {
           project: args.project,
           basis: 'committed-head',
           currentness: 'config-and-head-matched-at-final-checks',
-          bodyInspection: 'bounded-committed-preview',
+          bodyInspection: includeBodies ? 'bounded-committed-preview' : 'not-requested',
           structureDigest: structureDigest(files),
           snapshotDigest: '',
           output: { total: files.length, returned: 0, omitted: files.length, truncated: files.length > 0 },
           files: [],
         }
-        const selectedFiles = files.slice(0, 32)
-        const selectedBodies = new Map<string, string>()
-        if (selectedFiles.length) {
-          const batchEntries = selectedFiles.map((file) => ({
-            path: file.path,
-            oid: base.refs[file.path].oid,
-            size: file.bytes,
-          }))
-          for (const batch of gitBlobBatches(batchEntries)) {
-            const rawBatch = await this.gitBytes(
-              ['--no-replace-objects', 'cat-file', '--batch'],
-              batch.map((entry) => entry.path),
-              batch.map((entry) => `${entry.oid}\n`).join(''),
-            )
-            const texts = parseGitBlobs(rawBatch, batch)
-            for (const [idx, entry] of batch.entries()) selectedBodies.set(entry.path, texts[idx])
+        if (includeBodies) {
+          const selectedFiles = files.slice(0, 32)
+          const selectedBodies = new Map<string, string>()
+          if (selectedFiles.length) {
+            const batchEntries = selectedFiles.map((file) => ({
+              path: file.path,
+              oid: base.refs[file.path].oid,
+              size: file.bytes,
+            }))
+            for (const batch of gitBlobBatches(batchEntries)) {
+              const rawBatch = await this.gitBytes(
+                ['--no-replace-objects', 'cat-file', '--batch'],
+                batch.map((entry) => entry.path),
+                batch.map((entry) => `${entry.oid}\n`).join(''),
+              )
+              const texts = parseGitBlobs(rawBatch, batch)
+              for (const [idx, entry] of batch.entries()) selectedBodies.set(entry.path, texts[idx])
+            }
           }
-        }
-        let bodyBudget = 128 * 1024
-        for (const [index, file] of selectedFiles.entries()) {
-          const text = selectedBodies.get(file.path) ?? ''
-          const remainingDemand = selectedFiles
-            .slice(index)
-            .reduce((sum, entry) => sum + Math.min(8192, entry.bytes), 0)
-          const fileCap =
-            remainingDemand <= bodyBudget
-              ? Math.min(8192, bodyBudget)
-              : Math.min(8192, Math.floor(bodyBudget / (selectedFiles.length - index)))
-          const body = utf8Preview(text, fileCap)
-          bodyBudget -= bytes(body)
-          result.files.push({ ...file, body, bodyTruncated: bytes(body) < file.bytes })
+          let bodyBudget = 128 * 1024
+          for (const [index, file] of selectedFiles.entries()) {
+            const text = selectedBodies.get(file.path) ?? ''
+            const remainingDemand = selectedFiles
+              .slice(index)
+              .reduce((sum, entry) => sum + Math.min(8192, entry.bytes), 0)
+            const fileCap =
+              remainingDemand <= bodyBudget
+                ? Math.min(8192, bodyBudget)
+                : Math.min(8192, Math.floor(bodyBudget / (selectedFiles.length - index)))
+            const body = utf8Preview(text, fileCap)
+            bodyBudget -= bytes(body)
+            result.files.push({ ...file, body, bodyTruncated: bytes(body) < file.bytes })
+          }
+        } else {
+          result.files = files.slice(0, 128).map((file) => ({ ...file }))
         }
         const account = () => {
           result.output = {
@@ -3630,4 +3843,92 @@ function parseBatchHistoryTreePaths(raw: Buffer, entries: readonly { revision: s
   }
   if (tokenIdx !== tokens.length) throw Error('Knowledge history unavailable')
   return pathsByEntry
+}
+export function parseHistoryPatchFiles(rawPatchText: string, allowedPaths: readonly string[]): string[] {
+  // Retain only canonical in-scope file headers and hunks; raw Git/helper metadata never leaves.
+  const allowed = new Set(allowedPaths)
+  const filePatches: string[] = []
+  let currentFilePatch = ''
+  let inHunk = false
+  let inAllowedFile = false
+  let pendingHeader = ''
+  for (const line of rawPatchText.split('\n')) {
+    if (line.startsWith('diff --git ')) {
+      if (currentFilePatch) {
+        filePatches.push(currentFilePatch)
+        currentFilePatch = ''
+      }
+      inHunk = false
+      inAllowedFile = false
+      pendingHeader = ''
+      continue
+    }
+    if (!inHunk && line.startsWith('--- a/')) {
+      const candidate = line.slice(6)
+      if (allowed.has(candidate)) {
+        pendingHeader = `--- ${candidate}\n`
+        inAllowedFile = true
+      }
+      continue
+    }
+    if (!inHunk && line.startsWith('+++ b/')) {
+      const candidate = line.slice(6)
+      if (allowed.has(candidate)) {
+        pendingHeader = `+++ ${candidate}\n`
+        inAllowedFile = true
+      }
+      continue
+    }
+    if (inAllowedFile && line.startsWith('@@ ')) {
+      inHunk = true
+      if (pendingHeader) {
+        currentFilePatch += pendingHeader
+        pendingHeader = ''
+      }
+    }
+    if (inHunk && /^(?:@@ |[ +\\-])/.test(line)) currentFilePatch += `${line}\n`
+  }
+  if (currentFilePatch) filePatches.push(currentFilePatch)
+  return filePatches
+}
+export function parseBatchHistoryPatches(
+  raw: Buffer,
+  entries: readonly { entry: { revision: string }; details: { paths: string[] } }[],
+): string[][] {
+  if (!entries.length) {
+    if (raw.length) throw Error('Knowledge history unavailable')
+    return []
+  }
+  let cursor = 0
+  const parsed: string[][] = []
+  for (let i = 0; i < entries.length; i++) {
+    const header = Buffer.from(`\0COMMIT:${entries[i].entry.revision}\0\n`, 'ascii')
+    if (!raw.subarray(cursor, cursor + header.length).equals(header))
+      throw Error('Knowledge history unavailable')
+    const contentStart = cursor + header.length
+    let contentEnd = raw.length
+    if (i + 1 < entries.length) {
+      const nextHeader = Buffer.from(`\0COMMIT:${entries[i + 1].entry.revision}\0\n`, 'ascii')
+      let search = contentStart
+      while (true) {
+        const found = raw.indexOf(nextHeader, search)
+        if (found < 0) throw Error('Knowledge history unavailable')
+        if (found === contentStart || raw[found - 1] === 10) {
+          contentEnd = found
+          break
+        }
+        search = found + 1
+      }
+    }
+    const segment = raw.subarray(contentStart, contentEnd)
+    if (
+      segment.subarray(0, 8).equals(Buffer.from('\0COMMIT:', 'ascii')) ||
+      segment.includes(Buffer.from('\n\0COMMIT:', 'ascii'))
+    )
+      throw Error('Knowledge history unavailable')
+    const patchText = segment.toString('utf8')
+    parsed.push(parseHistoryPatchFiles(patchText, entries[i].details.paths))
+    cursor = contentEnd
+  }
+  return parsed
 }
