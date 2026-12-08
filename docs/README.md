@@ -48,6 +48,7 @@
 
 - [Development and release](development.md) — scoped fast/focused checks, explicit heavy release tiers,
   disposable fixture ownership, whole-state budget and source artifacts.
+- [v0.22.2 source release record](releases/0.22.2.md) — batched ABI2 Palace export/verify and history patch reads, plus formatted plain-Unicode `/mh-memory status` output with raw `/mh-memory status json`.
 - [v0.22.1 source release record](releases/0.22.1.md) — managed-memory `.git` metadata capacity hardening,
   bare dream drain and writer diagnostics, and exact-canonical opt-in extension preservation during
   profile installation.
