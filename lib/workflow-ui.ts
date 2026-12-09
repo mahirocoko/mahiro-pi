@@ -42,12 +42,6 @@ const labels: Record<string, string> = {
   mh_create_goal: 'Goal · Create',
   mh_update_goal: 'Goal · Update',
   mh_clear_goal: 'Goal · Clear',
-  mh_code_evidence: 'Code Evidence',
-  mh_get_ux_workflow: 'UX · Read',
-  mh_create_ux_workflow: 'UX · Create',
-  mh_update_ux_workflow: 'UX · Update',
-  mh_execution_run: 'Execution Run',
-  mh_code_map: 'Code Map',
   mh_rtk: 'RTK',
   recall_search: 'Recall · Search',
   recall_read: 'Recall · Read',
@@ -347,60 +341,10 @@ function callMeta(name: string, args: unknown): { operation?: unknown; title?: s
   if (name === 'mh_clear_goal') {
     return { title: firstText(object.goal_id) }
   }
-  if (name === 'mh_code_evidence') {
-    const operation =
-      object.action === 'record'
-        ? [object.action, object.kind, object.result]
-            .filter((entry): entry is string => typeof entry === 'string' && entry.length > 0)
-            .join(' · ')
-        : object.action
-    return {
-      operation,
-      title: subject(args) ?? firstText(object.command, object.reference, object.base_ref, object.workspace),
-    }
-  }
-  if (name === 'mh_update_ux_workflow') {
-    const operation =
-      typeof object.action === 'string' && typeof object.verdict === 'string' && object.verdict
-        ? `${object.action} · ${object.verdict}`
-        : object.action
-    return {
-      operation,
-      title:
-        subject(args) ??
-        firstText(
-          object.problem,
-          object.desired_outcome,
-          record(object.handoff)?.readiness,
-          object.concept_id,
-          object.phase,
-        ),
-    }
-  }
-  if (name === 'mh_execution_run') {
-    const operation =
-      typeof object.operation === 'string' && typeof object.action === 'string' && object.action
-        ? `${object.operation} · ${object.action}`
-        : (object.operation ?? object.action)
-    const fallbackTitle = [object.lane_id, object.status ?? object.stage ?? object.blocker_id]
-      .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
-      .map((entry) => short(entry.trim()))
-      .join(' · ')
-    return {
-      operation,
-      title: subject(args) ?? (fallbackTitle || undefined),
-    }
-  }
   if (name === 'mh_rtk') {
     return {
       operation: object.operation,
       title: firstText(object.command, object.mode),
-    }
-  }
-  if (name === 'mh_code_map') {
-    return {
-      operation: object.intent,
-      title: firstText(object.query),
     }
   }
   if (name === 'recall_search') {

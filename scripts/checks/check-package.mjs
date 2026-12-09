@@ -59,11 +59,7 @@ assert.deepEqual(extensions.active, [
   './extensions/mahiro-agent-memory.ts',
   './extensions/mahiro-continuity.ts',
   './extensions/mahiro-native-utilities.ts',
-  './extensions/mahiro-code-map.ts',
   './extensions/mahiro-goal.ts',
-  './extensions/mahiro-code-evidence.ts',
-  './extensions/mahiro-ux-workflow.ts',
-  './extensions/mahiro-execution-run.ts',
   './extensions/mahiro-claude-ui.ts',
 ])
 assert.deepEqual(manifest.pi.extensions, extensions.active, 'Actual resource graph must be guards-first')

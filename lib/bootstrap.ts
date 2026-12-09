@@ -951,7 +951,7 @@ export const inspectBootstrap = (
     )
       throw new Error('Unsupported extension settings')
     // Keep direct entries exact: SDK resource identity deduplicates bootstrap;
-    // additive opt-in extensions outside the 13-entry manifest stay preserved
+    // additive opt-in extensions outside the 9-entry manifest stay preserved
     // only when already configured by exact canonical path.
     const currentBootstrap = join(product, 'lib/guards/bootstrap.ts')
     const legacyBootstrap = join(product, 'lib/guards/bootstrap.mjs')
@@ -960,7 +960,6 @@ export const inspectBootstrap = (
       join(product, 'extensions/mahiro-worker-activity.ts'),
       join(product, 'extensions/mahiro-orchestrator.ts'),
       join(product, 'extensions/mahiro-fast.ts'),
-      join(product, 'extensions/mahiro-trim.ts'),
     ]
     const normalizedExtensions: string[] = []
     for (const raw of explicitExtensions) {

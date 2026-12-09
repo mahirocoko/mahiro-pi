@@ -39,8 +39,6 @@ test('classifySourceTests partitions all source tests into serial stateLane and 
   assert.equal(new Set([...stateLane, ...isolatedLane]).size, allFiles.length)
   for (const stateFile of [
     'test/candidate-isolation.test.ts',
-    'test/evidence-store.test.ts',
-    'test/evidence-git.test.ts',
     'test/bootstrap.test.ts',
     'test/install-ready.test.ts',
     'test/first-use-sdk.test.ts',

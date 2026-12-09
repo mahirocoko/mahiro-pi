@@ -7,7 +7,6 @@ import { createRequire } from 'node:module'
 import { nodes as sharedNodes, claimKernel } from './registry.mjs'
 import { isAbsolute, relative, resolve, join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { evidenceGitCommand } from './evidence-git.mjs'
 import { rtkBinding } from '../rtk-state.ts'
 import { registerRTK } from '../rtk.ts'
 import { createOwnUIOwner } from './own-ui.ts'
@@ -17,9 +16,7 @@ import { selectMemoryLease } from './memory-lease.ts'
 import { createMemoryRetirement } from './memory-retirement.ts'
 import { createInstalledMemoryOwner, readMemorySelection } from '../agent-memory/profile.ts'
 import { installedWriter, preflightWriterRoute } from '../agent-memory/writer-route.ts'
-import { resolveRunBinding } from '../execution-run/store.ts'
 import { goalTools } from '../goal/runtime.ts'
-import { uxTools } from '../ux-workflow/runtime.ts'
 import { featureCapability } from '../feature-data.ts'
 import {
   buildManagedMemoryABI,
@@ -554,26 +551,6 @@ export default async function activateKernel(pi: ExtensionAPI) {
         isPrimarySession,
         ownUI,
         usage,
-        codeMap: {
-          version: 1,
-          generation,
-          assertAccess(tool, ctx) {
-            const actual = pi.getAllTools().find((item) => item.name === 'mh_code_map')
-            if (
-              !ownsContext(ctx) ||
-              ctx.sessionManager !== sessionManager ||
-              ctx.signal?.aborted ||
-              !actual ||
-              !registeredTool(tool, ['mh_code_map']) ||
-              tool.sourceInfo.path !== actual.sourceInfo.path ||
-              tool.sourceInfo.baseDir !== actual.sourceInfo.baseDir
-            )
-              throw new Error('Code Map guard unavailable')
-            const grant = getPermissionsService(sessionId)?.checkPermission('mh_code_map')
-            if (grant?.state !== 'allow')
-              throw Error(`mh_code_map: PSS permission is ${grant?.state ?? 'unavailable'}`)
-          },
-        },
         goal: {
           version: 1,
           generation,
@@ -618,201 +595,6 @@ export default async function activateKernel(pi: ExtensionAPI) {
             // Recheck live public policy after awaiting; never cache approvals
             // or infer authority from DATA grants or package provenance.
             nodes.get(sessionId)?.goal.assertAccess(tool, ctx, root, operation)
-          },
-        },
-        uxWorkflow: {
-          version: 1,
-          generation,
-          assertAccess(tool, ctx, root, operation = 'read') {
-            requirePrimary(ctx, 'UX workflow')
-            const actual = pi.getAllTools().find((item) => item.name === tool?.name)
-            const expected = join(
-              resolveGoalProfile(),
-              'workflow/ux-workflow',
-              createHash('sha256').update(ctx.cwd).digest('hex'),
-            )
-            if (
-              !isPrimarySession(ctx) ||
-              !actual ||
-              !registeredTool(tool, uxTools) ||
-              tool.sourceInfo.path !== actual.sourceInfo.path ||
-              tool.sourceInfo.baseDir !== actual.sourceInfo.baseDir ||
-              !isAbsolute(ctx.cwd) ||
-              ctx.cwd !== resolve(ctx.cwd) ||
-              realpathSync(ctx.cwd) !== ctx.cwd ||
-              root !== expected ||
-              !['read', 'write'].includes(operation)
-            )
-              throw Error(
-                'UX workflow context/root mismatch; use the canonical current project and a read/write operation',
-              )
-            const service = getPermissionsService(sessionId)
-            requireFeaturePermission(tool.name)
-            for (const target of [root, join(root, 'state.json'), join(root, 'state.lock')]) {
-              // Every operation reads the old state; a read denial also gates writes.
-              for (const surface of operation === 'read'
-                ? ['read', 'path_read']
-                : ['read', 'path_read', 'path_write']) {
-                const decision = service?.checkPermission(surface, target)
-                if (decision?.matchedPattern !== undefined && decision.state !== 'allow')
-                  throw Error('UX workflow path denied')
-              }
-            }
-          },
-          async authorize(tool, ctx, root, operation = 'read', signal) {
-            nodes.get(sessionId)?.uxWorkflow.assertAccess(tool, ctx, root, operation)
-            if (signal?.aborted || !ownsContext(ctx)) throw Error('UX workflow cancelled')
-            nodes.get(sessionId)?.uxWorkflow.assertAccess(tool, ctx, root, operation)
-          },
-        },
-        executionRun: {
-          version: 1,
-          generation,
-          assertAccess(tool, ctx, root, operation = 'read') {
-            requirePrimary(ctx, 'Execution Run')
-            const actual = pi.getAllTools().find((item) => item.name === 'mh_execution_run')
-            const profile = resolveGoalProfile()
-            const expected = join(
-              profile,
-              'workflow/execution-run',
-              createHash('sha256').update(ctx.cwd).digest('hex'),
-            )
-            if (
-              !isPrimarySession(ctx) ||
-              !actual ||
-              !registeredTool(tool, ['mh_execution_run']) ||
-              tool.sourceInfo.path !== actual.sourceInfo.path ||
-              tool.sourceInfo.baseDir !== actual.sourceInfo.baseDir ||
-              !isAbsolute(ctx.cwd) ||
-              ctx.cwd !== resolve(ctx.cwd) ||
-              realpathSync(ctx.cwd) !== ctx.cwd ||
-              root !== expected ||
-              !['read', 'write'].includes(operation) ||
-              resolveRunBinding(ctx.cwd)?.root !== root
-            )
-              throw Error(
-                'Execution Run context/root mismatch; bind the canonical current project before accessing state',
-              )
-            const service = getPermissionsService(sessionId)
-            requireFeaturePermission('mh_execution_run')
-            for (const target of [root, join(root, 'state.json'), join(root, 'state.lock')]) {
-              for (const surface of operation === 'read'
-                ? ['read', 'path_read']
-                : ['read', 'path_read', 'path_write']) {
-                const decision = service?.checkPermission(surface, target)
-                if (decision?.matchedPattern !== undefined && decision.state !== 'allow')
-                  throw Error('Execution Run path denied')
-              }
-            }
-          },
-          async authorize(tool, ctx, root, operation = 'read', signal) {
-            nodes.get(sessionId)?.executionRun.assertAccess(tool, ctx, root, operation)
-            if (signal?.aborted || !ownsContext(ctx)) throw Error('Execution Run cancelled')
-            nodes.get(sessionId)?.executionRun.assertAccess(tool, ctx, root, operation)
-          },
-        },
-        evidence: {
-          version: 1,
-          generation,
-          assertAccess(tool, ctx, root, operation = 'read') {
-            requirePrimary(ctx, 'Code Evidence')
-            const actual = pi.getAllTools().find((item) => item.name === 'mh_code_evidence')
-            const expected = join(
-              resolveGoalProfile(),
-              'workflow/evidence',
-              createHash('sha256').update(ctx.cwd).digest('hex'),
-            )
-            if (
-              !isPrimarySession(ctx) ||
-              !actual ||
-              !registeredTool(tool, ['mh_code_evidence']) ||
-              tool.sourceInfo.path !== actual.sourceInfo.path ||
-              tool.sourceInfo.baseDir !== actual.sourceInfo.baseDir ||
-              !isAbsolute(ctx.cwd) ||
-              ctx.cwd !== resolve(ctx.cwd) ||
-              realpathSync(ctx.cwd) !== ctx.cwd ||
-              root !== expected ||
-              !['read', 'write'].includes(operation)
-            )
-              throw Error(
-                'Code Evidence context/root mismatch; use the canonical current project and a read/write operation',
-              )
-            const service = getPermissionsService(sessionId)
-            requireFeaturePermission('mh_code_evidence')
-            for (const target of [root, join(root, 'state.json'), join(root, 'state.lock')]) {
-              const decision = service?.checkPermission(
-                operation === 'read' ? 'path_read' : 'path_write',
-                target,
-              )
-              if (decision?.matchedPattern !== undefined && decision.state !== 'allow')
-                throw Error('Evidence path denied')
-            }
-          },
-          async authorize(tool, ctx, root, operation = 'read', signal) {
-            nodes.get(sessionId)?.evidence.assertAccess(tool, ctx, root, operation)
-            if (signal?.aborted || !ownsContext(ctx)) throw Error('Evidence cancelled')
-            nodes.get(sessionId)?.evidence.assertAccess(tool, ctx, root, operation)
-          },
-          assertSources(tool, ctx, root, operation, paths) {
-            nodes.get(sessionId)?.evidence.assertAccess(tool, ctx, root, operation)
-            if (!Array.isArray(paths) || paths.length > 8192) throw Error('Evidence source set unavailable')
-            const service = getPermissionsService(sessionId)
-            if (!service) throw Error('Evidence source owner unavailable')
-            const targets = new Set<string>()
-            for (const target of paths) {
-              if (
-                typeof target !== 'string' ||
-                !isAbsolute(target) ||
-                resolve(target) !== target ||
-                (target !== ctx.cwd && !target.startsWith(ctx.cwd + '/'))
-              )
-                throw Error('Evidence source outside project')
-              // Check the lexical historical path even if missing; never replace
-              // it with only a parent decision. Existing ancestors must be canonical.
-              const chain = [ctx.cwd]
-              let current = ctx.cwd
-              for (const part of relative(ctx.cwd, target).split('/').filter(Boolean)) {
-                current = join(current, part)
-                chain.push(current)
-              }
-              for (const path of chain) targets.add(path)
-            }
-            for (const path of targets) {
-              for (const surface of ['read', 'path_read']) {
-                const decision = service.checkPermission(surface, path)
-                if (decision?.matchedPattern !== undefined && decision.state !== 'allow')
-                  throw Error('Evidence source read path denied')
-              }
-              try {
-                if (lstatSync(path).isSymbolicLink() || realpathSync(path) !== path)
-                  throw Error('Evidence source symlink unsupported')
-              } catch (error) {
-                if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
-              }
-            }
-          },
-          async authorizeGit(tool, ctx, root, operation, executable, args, signal) {
-            const assert = () => {
-              nodes.get(sessionId)?.evidence.assertAccess(tool, ctx, root, operation)
-              if (signal?.aborted || !ownsContext(ctx)) throw Error('Evidence Git cancelled')
-            }
-            assert()
-            const command = evidenceGitCommand(executable, args)
-            const transformed = await executionArgs('bash', { command }, ctx)
-            if (transformed.command !== command || Object.keys(transformed).some((key) => key !== 'command'))
-              throw Error('Evidence Git transformation rejected')
-            assert()
-            const service = getPermissionsService(sessionId)
-            if (service?.checkPermission('bash', command).state !== 'allow')
-              throw Error('Evidence Git requires existing narrow Bash permission')
-            for (const target of [ctx.cwd, join(ctx.cwd, '.git')]) {
-              for (const surface of ['read', 'path_read']) {
-                const decision = service?.checkPermission(surface, target)
-                if (decision?.matchedPattern !== undefined && decision.state !== 'allow')
-                  throw Error('Evidence Git read path denied')
-              }
-            }
-            assert()
           },
         },
         managedMemory: buildManagedMemoryABI(memorySelection, {

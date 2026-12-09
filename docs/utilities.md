@@ -266,32 +266,6 @@ registered only through `lib/native-utilities.ts`. Source/model and real public
 SDK/Faux fixtures cover exercised lifecycle and correlation behavior; scripted
 public UI is not actual native terminal, provider or human visual acceptance.
 
-## Code Map
-
-`mh_code_map` returns bounded repository-navigation guidance from caller-supplied
-metadata. It does not search files, build an index, infer an outline or verify
-source. It has no slash command.
-
-```json
-{"intent":"exact","query":"createWebActivityPublisher","path_hints":["lib/worker-activity-web.ts"]}
-```
-
-Intents are `semantic`, `exact` and `outline`. Guidance points to a subsequent
-real search or bounded read. Path/language hints, navigation entries, optional
-large-read guidance and Goal/Evidence references remain metadata, not proof a
-file exists, permission to read it or evidence attachment. Formatting is bounded
-to 3000 characters; registration/formatting do not scan workspace source.
-
-Execution requires an existing public PSS allow for `mh_code_map` and a healthy
-canonical context. Ordinary wildcard and session-rule decisions apply under PSS
-precedence; explicit tool restrictions remain in force. Explicit profile
-installation provisions the named tool grant without granting file access.
-Code Map does not perform the proposed source search.
-
-Owner: [registration](../extensions/mahiro-code-map.ts) and
-[guidance formatter](../lib/code-map.ts). Source availability does not prove
-that the running profile loaded these controls.
-
 ## Profile YOLO control (`/mh-yolo`)
 
 `/mh-yolo [on|off|status|help]` and scoped session overrides

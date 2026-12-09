@@ -11,10 +11,10 @@ pnpm install:profile
 
 `scripts/cli/install.mjs` composes one canonical source checkout, pinned public owners,
 three package roles, ordinary ABI2 memory selection, narrow feature-data authority
-and an absent-state RTK `off` default. The manifest is guards-first13:
+and an absent-state RTK `off` default. The manifest is guards-first9:
 bootstrap, one Root guard,
-ten features and the rendering-only UI adapter. Optional additive extensions
-(`mahiro-worker-activity`, `mahiro-orchestrator`, `mahiro-fast`, `mahiro-trim`) remain
+six features and the rendering-only UI adapter. Optional additive extensions
+(`mahiro-worker-activity`, `mahiro-orchestrator`, `mahiro-fast`) remain
 outside that default graph. No theme is automatically selected.
 
 Dependencies must already be installed. Permission/subagent package registrations
@@ -284,7 +284,7 @@ The public permission service (PSS) is the sole runtime resolver. Explicit
 installation composes named tools and canonical feature DATA capabilities,
 not generic filesystem, HOME, external-directory or Bash authority.
 
-- Goal, Evidence, UX and Run receive separate namespace DATA grants. Projects
+- Goal receives a separate namespace DATA grant. Projects
   derive private leaves without per-project configuration. Legacy leaf/tool/path
   restrictions still apply.
 - RTK, own-UI and usage use separate fixed profile-wide preference roots. The exact
@@ -295,13 +295,12 @@ not generic filesystem, HOME, external-directory or Bash authority.
   installation alone composes it; loading source or reading absent preferences
   provisions nothing. Previously installed profiles may require an approved update.
 - Continuity and managed memory retain separate capabilities; historical recall
-  authority does not authorize maintained writes. Installation also grants the
-  bounded `mh_code_map` tool; it does not grant access to workspace files.
+  authority does not authorize maintained writes.
 - Reflection denial is retained without blocking manual-memory installation.
   Unrelated `continuity_learning` authority is neither granted nor required.
   A targeted deny changes only through supported public PSS configuration/approval
   under human authority, never via an installer bypass.
-- Execution checks the applicable feature authority: workflow tools, Code Map and
+- Execution checks the applicable feature authority: Goal and
   RTK use ordinary PSS decisions; maintained memory and certain preferences also
   require their exact DATA authority. A source declaration, installed role or
   successful receipt does not guarantee every call is permitted.
@@ -337,9 +336,9 @@ restrictions remain intact and are reported by surface name.
 Unrelated settings/package entries, explicit RTK `off`, subagent configuration,
 personal roles, existing Core/config/ledger/data and existing automatic-memory
 policy are preserved. Exact canonical `settings.json` `extensions` entries for
-the repository's four additive opt-in extensions
+the repository's three additive opt-in extensions
 (`extensions/mahiro-worker-activity.ts`, `extensions/mahiro-orchestrator.ts`,
-`extensions/mahiro-fast.ts`, `extensions/mahiro-trim.ts`) are preserved when
+`extensions/mahiro-fast.ts`) are preserved when
 already configured (never added or enabled by the installer), while filters,
 aliases, relative paths and other required-package extension overrides still
 refuse. Missing package-owned roles are created; identical bodies

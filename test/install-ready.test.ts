@@ -11,9 +11,6 @@ import { resolveGoalBinding, readGoalState, stateTicket, transactGoal } from '..
 import { applyGoal } from '../lib/goal/model.ts'
 import { createStore as createContinuityStore } from '../lib/continuity/store.ts'
 import { installRTKHelper } from '../lib/guards/test/rtk-helper-fixture.mjs'
-import { resolveEvidenceBinding, readEvidenceState } from '../lib/evidence/store.ts'
-import { resolveUXBinding, readUXState } from '../lib/ux-workflow/store.ts'
-import { resolveRunBinding, readRunState } from '../lib/execution-run/store.ts'
 import { cleanupStateFixtures, createStateFixture } from '../scripts/lib/test-state.mjs'
 
 const product = path.resolve(import.meta.dirname, '..')
@@ -315,18 +312,7 @@ test('owned profile upgrade: aliased Root, redundant guard package/bootstrap, ad
     assert.equal(publicPermissions.checkPermission('unrelated_private_data').state, 'deny')
     assert.equal(publicPermissions.checkPermission('unconfigured_fixture_tool').state, 'ask')
     // Actual public service and native model dispatch below, not a copied resolver.
-    for (const tool of [
-      'mh_get_goal',
-      'mh_create_goal',
-      'mh_update_goal',
-      'mh_clear_goal',
-      'mh_code_evidence',
-      'mh_get_ux_workflow',
-      'mh_create_ux_workflow',
-      'mh_update_ux_workflow',
-      'mh_execution_run',
-      'mh_code_map',
-    ]) {
+    for (const tool of ['mh_get_goal', 'mh_create_goal', 'mh_update_goal', 'mh_clear_goal']) {
       assert.ok(
         tools!.some((t: any) => t.name === tool),
         tool,
@@ -338,17 +324,13 @@ test('owned profile upgrade: aliased Root, redundant guard package/bootstrap, ad
     await call('read', { path: path.join(projectA, '.env') }, true)
     for (const [tool, args] of [
       ['mh_get_goal', {}],
-      ['mh_code_evidence', { action: 'get' }],
-      ['mh_get_ux_workflow', {}],
-      ['mh_execution_run', { operation: 'get' }],
-      ['mh_code_map', { intent: 'semantic', query: 'fixture navigation' }],
       ['recall_search', { query: 'absent', crossProject: true }],
     ] as const)
       await call(tool, args)
     assert.equal(
       fs.existsSync(path.join(profile, 'workflow')),
       false,
-      'empty reads create no Goal/Run/data directories',
+      'empty reads create no Goal/data directories',
     )
     const listed = JSON.parse((await call('agent_memory_read', {})).value)
     await call('agent_memory_edit', {
@@ -672,11 +654,6 @@ test('owned profile upgrade: aliased Root, redundant guard package/bootstrap, ad
       ),
       /Stale/,
     )
-    for (const p of [projectA, projectB]) {
-      assert.equal(readEvidenceState(resolveEvidenceBinding(p)!).sequence, 0)
-      assert.equal(readUXState(resolveUXBinding(p)!).sequence, 0)
-      assert.equal(readRunState(resolveRunBinding(p)!).sequence, 0)
-    }
     // Explicit test-only opt-in for the optional historical owner; standard
     // installation above must not grant this authority implicitly.
     const learningPolicy = JSON.parse(fs.readFileSync(policyFile, 'utf8'))

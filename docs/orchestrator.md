@@ -16,7 +16,7 @@ one configured `implementer`.
 
 ## Run the native Pi trial
 
-The trial is an optional Pi extension, not part of the default 13-entry manifest or installer. An operator must explicitly load `extensions/mahiro-orchestrator.ts` into a guarded primary session that already has the Mahiro kernel, PSS and the matching patched Subagents package. Loading a second copy of Subagents or filling in a missing writer with another role is not supported. The trial does not change the selected Main model, role descriptors, profile, permission policy or default tools.
+The trial is an optional Pi extension, not part of the default 9-entry manifest or installer. An operator must explicitly load `extensions/mahiro-orchestrator.ts` into a guarded primary session that already has the Mahiro kernel, PSS and the matching patched Subagents package. Loading a second copy of Subagents or filling in a missing writer with another role is not supported. The trial does not change the selected Main model, role descriptors, profile, permission policy or default tools.
 
 For an isolated trial, install the candidate's frozen dependencies in its own checkout. In a disposable Pi agent directory, register the checkout and the exact PSS and Subagents dependency owners once in `settings.json`. In that agent directory's `subagents.json`, put the exact registered Subagents source string in `excludedExtensionPackages`; package exclusion matches the configured source, not an arbitrary alias. Check for a project `.pi/subagents.json` override. Set up ordinary PSS policy and a configured `implementer` role within that disposable profile, then launch a new session with `-e /absolute/candidate/checkout/extensions/mahiro-orchestrator.ts`. Do not repoint an installed daily profile to the trial checkout.
 
@@ -41,7 +41,7 @@ thread or replace the native Subagents tracker.
 An unverified dispatch shows `unknown` and blocks retries for that session;
 inspect the native Subagents result rather than relaunching. Worker completion,
 Main verification, and human acceptance stay separate. Reuse `/mh-todos` for
-session steps rather than creating an Execution Run to track one worker. Worker
+session steps rather than creating separate coordination runs. Worker
 completion does not update a Todo.
 
 ## Offline validation

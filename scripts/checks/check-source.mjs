@@ -6,7 +6,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const STATE_PATTERN =
-  /\.agent-state|test-state\.mjs|MAHIRO_PI_TEST_STATE_ROOT|permission-patch-fixture|first-use-sdk\.mjs|first-use-workers-sdk\.mjs|rpc-test\.mjs/
+  /\.agent-state|test-state\.mjs|MAHIRO_PI_TEST_STATE_ROOT|permission-patch-fixture|first-use-sdk\.mjs|first-use-workers-sdk\.mjs/
 
 const HEAVY_ISOLATED_ORDER = [
   'test/offline-maintenance.test.ts',
@@ -73,7 +73,7 @@ function extractRelativeSpecifiers(source) {
  */
 function isScannedTestHelper(relPath) {
   if (!/\.(?:ts|mjs|js)$/.test(relPath)) return false
-  if (relPath === 'scripts/lib/test-state.mjs' || relPath === 'lib/trim/rpc-test.mjs') return true
+  if (relPath === 'scripts/lib/test-state.mjs') return true
   return relPath.startsWith('test/') || relPath.startsWith('lib/guards/test/')
 }
 

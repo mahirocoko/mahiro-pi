@@ -4,28 +4,26 @@
 
 These optional records help coordinate work. They do not replace a task board,
 execute agents or authenticate human intent from command text. References to
-artifacts, people, models, Goals or other workflows remain opaque caller metadata,
-not automatic reads, invocations, evidence ingestion or permissions.
+artifacts, people, models or Goals remain opaque caller metadata — recorded
+commands and checks are descriptive and **never executed**, not automatic reads,
+invocations, evidence ingestion or permissions.
 
 | Feature | Entry points | Purpose |
 | --- | --- | --- |
 | Goals | `/mh-goal`, `mh_get_goal`, `mh_create_goal`, `mh_update_goal`, `mh_clear_goal` | Explicit mission, criteria, evidence and blockers |
-| Code Evidence | `/mh-evidence`, `mh_code_evidence` | Bounded Git collection and metadata about performed checks |
-| UX workflow | `/mh-ux`, `mh_get_ux_workflow`, `mh_create_ux_workflow`, `mh_update_ux_workflow` | Frame, direction, handoff and human review gates |
-| Execution Run | `/mh-run`, `mh_execution_run` | Optional lane/target/report coordination, never execution |
 
 For lightweight branch-local steps and editable pre-handoff staging, use
 [`/mh-todos` and `/mh-queue`](utilities.md#session-steps) in native utilities.
 Those records use native session branch journals, not the canonical profile
-workflow stores below. They do not execute workers or replace task-board/human
-acceptance. The shared storage/primary-session rules in this guide apply to the
-four workflow features above, not those session-local utilities.
+workflow store below. They do not execute workers or replace task-board/human
+acceptance. The shared storage/primary-session rules in this guide apply to
+Goals, not those session-local utilities.
 
 ## On-demand workflow inspector
 
 `/mh` opens a bounded control-center picker in the primary interactive TUI session, or prints a compact multi-surface digest notice (and `/mh <name>` per-surface summaries) in interactive RPC clients such as T3 Code (`hasUI`). Session
-steps, staging, usage, appearance, RTK, maintained memory and workflow entries delegate their existing
-owner handlers and interactive submenus (with `← Back` navigation and scope labels). Goal, Code Evidence, UX, Execution Run, RTK and maintained-memory
+steps, staging, usage, appearance, RTK, maintained memory and Goal entries delegate their existing
+owner handlers and interactive submenus (with `← Back` navigation and scope labels). Goal, RTK and maintained-memory
 entries use the **same existing feature command owner** for status and owner-authorized controls;
 steps/staging open their existing picker and appearance opens its existing settings. The feature owner still
 performs its own authorization/read path; the hub does not read state files,
@@ -107,8 +105,7 @@ have separate authority contracts; see [guards](guards.md#feature-authority-and-
 State lives beneath the private profile, never a caller-selected path:
 
 ```text
-<profile>/workflow/{goals,evidence,ux-workflow,execution-run}/
-  <sha256(canonical-project-UTF8)>/{state.json,state.lock}
+<profile>/workflow/goals/<sha256(canonical-project-UTF8)>/{state.json,state.lock}
 ```
 
 Each feature has its own closed native v1 envelope, revision/sequence and session
@@ -184,127 +181,6 @@ Optional `pnpm goal:preview --project /canonical/project --agent-dir /private/pr
 prints legacy configuration and capability names only; it has no apply option.
 Source: [registration](../extensions/mahiro-goal.ts), [model](../lib/goal/model.ts)
 and [runtime](../lib/goal/runtime.ts).
-
-## Code Evidence
-
-`mh_code_evidence` has three actions:
-
-- `get`: this native session's report, with optional current-workspace assertion.
-- `collect`: explicitly sample staged, unstaged, untracked and committed
-  base-to-HEAD lanes separately; optional `base_ref` selects a validated base.
-- `record`: metadata about an **already performed** external check. Requires
-  workspace, current revision, kind, result and summary. `command` is descriptive
-  and **never executed**. Criterion references do not attach anything to Goals.
-
-Results `passed`, `failed`, `observed` and `blocked` are caller metadata, not
-verified receipts. `evidence_ready` means metadata ready for explicit selection,
-not execution truth or Goal completion. Recollection makes prior records visibly
-stale. Reports retain at most 50 records and 20 historical records.
-
-Use `/mh-evidence help`, `status`, `report` or `collect`. Destructive
-`clear <revision> [workspace]` has no model action and requires public UI confirmation
-of the exact report/session/project/revision plus fresh CAS. Ordinary collect/record
-do not require a universal confirmation. No automatic collection or Goal mutation occurs.
-
-### Git collection limits
-
-Collection requires native cwd = canonical project = Git top-level. A child
-workspace assertion cannot widen scope. Linked worktrees, external Git/common
-storage, alternates, promisor/partial clones, symlink metadata and unsafe sources
-are unsupported. Large repositories may exceed conservative discovery limits.
-
-The fixed executable is `/usr/bin/git` with structured argv, no shell, caller
-executable or arbitrary switches. Fixed flags/environment suppress hooks,
-external diff/textconv/fsmonitor, prompts, lazy fetch and protocols. Selected
-configuration-presence checks reject filters and unsafe storage before content
-inspection. Repository ignores remain; global ignore patterns are intentionally
-not applied. Git may still read ordinary global/include and administrative
-configuration internally: this is not an all-transitive-read sandbox.
-
-Logical source paths from index/HEAD/base/worktree inventories and safe ancestors
-must pass applicable public read/path policy before inspection. A denied unchanged
-or ignored path conservatively rejects the operation, not a filtered complete
-report. Bound literal pathspecs prevent new names from widening a sampled content
-read. Rename detection is off, so renames appear as delete/add.
-
-Tracked lanes digest transient patches; **raw patches and source contents are
-never returned or persisted**. Untracked fingerprints use metadata, with known
-same-size/same-mtime blind spots and bounded coverage. Two freshness samples are
-not an atomic snapshot; concurrent later changes remain possible.
-
-Bounds include 4096 worktree entries, 8192 authorized paths, one Git child at a
-time, 2 MiB combined command output, 30 seconds/command and 90 seconds/collection.
-Errors, cancellation or exceeded bounds reject without publishing an unconfirmed
-report. Only owned children are terminated and reaped.
-
-Source: [registration](../extensions/mahiro-code-evidence.ts),
-[Git collector](../lib/evidence/git.ts) and [model](../lib/evidence/model.ts).
-
-## UX workflow
-
-Read with `mh_get_ux_workflow`. Explicit `mh_create_ux_workflow {summary}` creates
-revision 1 at `frame`, always actor agent. Updates use `mh_update_ux_workflow` with
-`expected_revision`; no model action can approve a human gate.
-
-1. `set_frame` advances to discovery. Research references are optional metadata,
-   not a mandatory count or proof of research execution.
-2. Discovery → design requires a brief `{owner, mode, reference, summary}`.
-   Recording an owner does not invoke or authenticate it.
-3. Record concepts, then `propose_direction` selects an existing concept and
-   enters direction approval. Human approval advances to handoff; rejection
-   returns to design and discards direction.
-4. Handoff must match the brief and include acceptance-criteria strings and a
-   target matrix. Either prototype-ready or implementation-ready can advance;
-   blocking open questions prevent implementation.
-5. Review records a verdict/findings and opaque references, at most three iterations.
-   Only Ready can receive human review approval. Agent `complete` separately
-   requires Ready, human approval and no open blockers.
-
-`/mh-ux help` lists status/show and approve/reject direction/review, reopen and
-clear. Every human mutation requires public UI confirmation of the actual workflow
-ID/revision/gate. No UI, decline, revocation or stale target writes nothing.
-Ordinary agent metadata/create/eligible completion do not require a dialog.
-Completed runs cannot reopen; clear is separate. No automatic artifact reads,
-Goal/Evidence mutation, executor launch, workflow move or force-unlock exists.
-
-Source: [registration](../extensions/mahiro-ux-workflow.ts),
-[model](../lib/ux-workflow/model.ts) and [runtime](../lib/ux-workflow/runtime.ts).
-
-## Execution Run
-
-`mh_execution_run` supports `operation: get | create | update`. It never launches
-workers, CLI, Git or worktrees, controls native children, reads artifacts or
-mutates a task board, Goal, UX or Evidence record. Targets, worktrees, sessions,
-checks, reports and handoff intake are caller metadata only. `reported` and
-`handed_off` do not mean verified, merged, accepted or complete.
-
-Stages are plan → ready → active → reported → handed_off; abandoned is terminal.
-
-- Ready needs lanes, Goal refs, no open blockers/blocking questions and valid
-  ownership. Each write target has exactly one required implement lane;
-  overlapping writable prefixes in the same declared worktree reject.
-- Active requires required lane session refs and no open blockers. Reported needs
-  required terminal lanes with matching latest reports.
-- Handoff needs all terminal/matching lanes, no unresolved items, exact declared
-  Goal refs, included lanes and failed/cancelled exceptions.
-- Terminal records are immutable except explicit replacement using exact expected
-  ID/revision. Replacement gets a new ID and records the replaced run.
-
-Updates cover lanes/sessions/status/reports, blockers, questions, Goal refs,
-handoff and stage. `pi_subagent` session refs use `pi:session=<nativeSessionId>`;
-external `letta_subagent` refs remain supported data, not authenticated native
-bindings. Bounds include 16 lanes/worktrees, 64 targets, four session refs and
-four reports/lane. Changed paths must be safe relative lexical paths under the
-writer's declared target; read lanes cannot claim changes.
-
-`/mh-run status|get|list` reads metadata. Human `abandon` is nonterminal-only;
-`clear` is terminal-only. Both require public UI confirmation of the resolved
-ID/revision/session/project and post-confirmation CAS. Optional exact IDs select
-only within the same profile/project; missing IDs never retarget current state.
-No force-unlock, move, sole-run fallback or automatic attachment is supported.
-
-Source: [registration](../extensions/mahiro-execution-run.ts),
-[model](../lib/execution-run/model.ts) and [runtime](../lib/execution-run/runtime.ts).
 
 Offline source/SDK/Faux tests validate only their exercised contracts. They do
 not prove live installation, provider behavior, rendered workflow quality or

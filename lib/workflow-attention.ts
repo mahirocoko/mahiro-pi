@@ -1,21 +1,15 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 
-export type AttentionFeature = 'goal' | 'evidence' | 'ux' | 'run' | 'memory' | 'rtk'
+export type AttentionFeature = 'goal' | 'memory' | 'rtk'
 export const WORKFLOW_ATTENTION_WIDGET = 'mahiro-workflow-attention'
 export const WORKFLOW_ATTENTION_STATUS = 'mahiro-attention'
 const labels: Record<AttentionFeature, string> = {
   goal: 'Goal',
-  evidence: 'Code Evidence',
-  ux: 'UX Workflow',
-  run: 'Execution Run',
   memory: 'Managed Memory',
   rtk: 'RTK',
 }
 const statusCommands: Record<AttentionFeature, string> = {
   goal: '/mh-goal status',
-  evidence: '/mh-evidence status',
-  ux: '/mh-ux status',
-  run: '/mh-run status',
   memory: '/mh-memory status',
   rtk: '/mh-rtk status',
 }
@@ -37,14 +31,6 @@ export function workflowAttention(feature: AttentionFeature, result: unknown): s
       const count = blockers.filter((entry) => object(entry)?.status === 'open').length
       if (count) return `${count} open blocker${count === 1 ? '' : 's'}`
     }
-  }
-  if (feature === 'ux' || feature === 'run') {
-    if (Array.isArray(data.open_blockers) && data.open_blockers.length)
-      return `${data.open_blockers.length} open blocker${data.open_blockers.length === 1 ? '' : 's'}`
-  }
-  if (feature === 'evidence') {
-    if (object(object(data.repository)?.freshness)?.isCurrent === false)
-      return 'repository evidence stale or unassessed'
   }
   if (feature === 'memory') {
     if (data.readiness === 'Needs setup') return 'needs setup'

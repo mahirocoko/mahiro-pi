@@ -19,18 +19,6 @@ interface StateABI {
     signal?: AbortSignal,
   ): Promise<void>
 }
-interface EvidenceABI extends StateABI {
-  assertSources(tool: Tool, ctx: ExtensionContext, root: string, operation: Operation, paths: string[]): void
-  authorizeGit(
-    tool: Tool,
-    ctx: ExtensionContext,
-    root: string,
-    operation: Operation,
-    executable: string,
-    args: string[],
-    signal?: AbortSignal,
-  ): Promise<void>
-}
 export interface KernelNode {
   generation: object
   healthy(): boolean
@@ -52,13 +40,7 @@ export interface KernelNode {
   }
   ownUI: OwnUIOwner
   usage: UsageOwner
-  codeMap: Pick<StateABI, 'version' | 'generation'> & {
-    assertAccess(tool: Tool, ctx: ExtensionContext): void
-  }
   goal: StateABI
-  uxWorkflow: StateABI
-  executionRun: StateABI
-  evidence: EvidenceABI
   managedMemory: ManagedMemoryABI & { permission(root: string): string }
   continuity: IGuardNode['continuity'] & { learningPermission(root: string): string }
 }

@@ -60,15 +60,6 @@ test('attention uses actual nested owner output shapes and fixed safe wording on
     }),
     '1 open blocker',
   )
-  assert.equal(workflowAttention('ux', { workflow: {}, open_blockers: [1, 2] }), '2 open blockers')
-  assert.equal(workflowAttention('run', { run: {}, open_blockers: [1] }), '1 open blocker')
-  assert.equal(
-    workflowAttention('evidence', {
-      status: 'ok',
-      repository: { freshness: { isCurrent: false, reason: 'PRIVATE' } },
-    }),
-    'repository evidence stale or unassessed',
-  )
   assert.equal(
     workflowAttention('memory', { readiness: 'Needs setup', causes: [{ cause: 'PRIVATE' }] }),
     'needs setup',
@@ -111,7 +102,7 @@ test('attention uses actual nested owner output shapes and fixed safe wording on
     '2 unmigrated v1 paths',
   )
   assert.equal(workflowAttention('rtk', { status: 'unavailable', executed: false }), 'preview unavailable')
-  for (const feature of ['goal', 'evidence', 'ux', 'run', 'memory', 'rtk'] as const) {
+  for (const feature of ['goal', 'memory', 'rtk'] as const) {
     assert.equal(workflowAttention(feature, { status: 'empty' }), undefined)
     assert.equal(workflowAttention(feature, 'assistant Markdown says blocked'), undefined)
   }
@@ -160,14 +151,14 @@ test('lifecycle invalidates old async observations and cleans projection without
     const h = harness()
     const attention = registerWorkflowAttention(h.pi)
     await h.emit('session_start')
-    attention.capture(h.ctx)('ux', { open_blockers: [1] })
+    attention.capture(h.ctx)('goal', { goal: { blockers: [{ status: 'open' }] } })
     const pending = attention.capture(h.ctx)
     await h.emit(event)
-    pending('ux', { open_blockers: [1, 2] })
+    pending('goal', { goal: { blockers: [{ status: 'open' }, { status: 'open' }] } })
     assert.equal(h.shown(), undefined, event)
     if (event === 'session_shutdown') {
       await h.emit('session_start')
-      attention.capture(h.ctx)('ux', { open_blockers: [1] })
+      attention.capture(h.ctx)('goal', { goal: { blockers: [{ status: 'open' }] } })
       assert.equal(h.shown(), undefined)
     }
   }
@@ -215,9 +206,6 @@ test('old completion/cleanup cannot clear a newer feature or replacement-manager
 test('source registrations observe only returned authorized owner results, not extra reads or wrappers', () => {
   const sources = [
     ['extensions/mahiro-goal.ts', 'goal', 'runtime.run'],
-    ['extensions/mahiro-code-evidence.ts', 'evidence', 'runtime.run'],
-    ['extensions/mahiro-ux-workflow.ts', 'ux', 'runtime.run'],
-    ['extensions/mahiro-execution-run.ts', 'run', 'runtime.run'],
     ['extensions/mahiro-agent-memory.ts', 'memory', 'runtime.run'],
     ['lib/rtk.ts', 'rtk', 'run'],
   ]

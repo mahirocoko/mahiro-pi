@@ -7,9 +7,9 @@ const context = { isError: false, executionStarted: true, isPartial: false, outp
 
 test('combined identity/result lifecycle stays compact, neutral and truthful', async () => {
   await initializeWorkflowUI()
-  const renderer = workflowRenderers('mh_execution_run')
+  const renderer = workflowRenderers('mh_update_goal')
   assert.equal(renderer.renderShell, 'self')
-  const args = { operation: 'update', summary: 'Review implementation' }
+  const args = { action: 'update', summary: 'Review implementation' }
   const result = { content: [{ type: 'text', text: 'captured' }], details: { status: 'reported' } } as any
   const tones: string[] = []
   const observedTheme = {
@@ -52,13 +52,13 @@ test('combined identity/result lifecycle stays compact, neutral and truthful', a
       ctx,
     ).render(200)
     assert.equal(call.length, 1)
-    assert.ok(call[0].startsWith('● Execution Run'))
+    assert.ok(call[0].startsWith('● Goal · Update'))
     assert.ok(call[0].endsWith(' · Review implementation'))
     if (step.call) assert.ok(call[0].includes(` · ${step.call} · update · Review implementation`))
     else assert.doesNotMatch(call[0], /requested|running|pending/)
     assert.equal(output.length, 2)
     assert.equal(output[0], `⎿ ${step.state}`)
-    assert.doesNotMatch(output.join('\n'), /Execution Run|Expand for|✓/)
+    assert.doesNotMatch(output.join('\n'), /Goal · Update|Expand for|✓/)
     if (!step.isPartial) assert.doesNotMatch(output.join('\n'), /pending|running/)
   }
   assert.ok(tones.includes('toolTitle'))
@@ -202,8 +202,8 @@ test('fallback, Unicode, ANSI/OSC and padding stay sanitized and width-safe', as
 })
 
 test('requested state precedes long subjects, while HTML-like replay calls stay neutral', () => {
-  const renderer = workflowRenderers('mh_execution_run')
-  const args = { operation: 'get', summary: 'Long subject '.repeat(20) }
+  const renderer = workflowRenderers('mh_update_goal')
+  const args = { action: 'get', summary: 'Long subject '.repeat(20) }
   const markers: [string, string][] = []
   const styled = {
     fg: (tone: string, text: string) => {
@@ -481,57 +481,6 @@ test('workflow tool renderers surface specific call metadata and result summarie
     '● Goal · Clear · goal-alpha',
   ])
 
-  const evidence = workflowRenderers('mh_code_evidence')
-  assert.deepEqual(
-    evidence.renderCall!(
-      { action: 'record', kind: 'test', result: 'passed', command: 'pnpm test' },
-      theme,
-      context,
-    ).render(120),
-    ['● Code Evidence · record · test · passed · pnpm test'],
-  )
-  const evidenceOut = evidence.renderResult!(
-    {
-      content: [],
-      details: {
-        status: 'recorded',
-        summary: { verdict: { verdict: 'incomplete', reason: 'Missing manual review' } },
-      },
-    } as any,
-    { expanded: false, isPartial: false },
-    theme,
-    context,
-  ).render(120)
-  assert.equal(evidenceOut[1], '  reason: Missing manual review · status: recorded · verdict: incomplete')
-
-  const uxUpdate = workflowRenderers('mh_update_ux_workflow')
-  assert.deepEqual(
-    uxUpdate.renderCall!(
-      { action: 'record_review', verdict: 'Ready', summary: 'Clean hierarchy' },
-      theme,
-      context,
-    ).render(120),
-    ['● UX · Update · record_review · Ready · Clean hierarchy'],
-  )
-  assert.deepEqual(
-    uxUpdate.renderCall!(
-      { action: 'set_handoff', handoff: { readiness: 'Ready for implementation' } },
-      theme,
-      context,
-    ).render(120),
-    ['● UX · Update · set_handoff · Ready for implementation'],
-  )
-
-  const execRun = workflowRenderers('mh_execution_run')
-  assert.deepEqual(
-    execRun.renderCall!(
-      { operation: 'update', action: 'set_lane_status', lane_id: 'lane-1', status: 'completed' },
-      theme,
-      context,
-    ).render(120),
-    ['● Execution Run · update · set_lane_status · lane-1 · completed'],
-  )
-
   const rtk = workflowRenderers('mh_rtk')
   assert.deepEqual(
     rtk.renderCall!({ operation: 'rewrite', command: 'git status --short' }, theme, context).render(120),
@@ -550,12 +499,6 @@ test('workflow tool renderers surface specific call metadata and result summarie
     context,
   ).render(120)
   assert.equal(rtkOut[1], '  candidate: rtk git status --short · status: rewritten · mode: suggest')
-
-  const codeMap = workflowRenderers('mh_code_map')
-  assert.deepEqual(
-    codeMap.renderCall!({ intent: 'outline', query: 'workflowRenderers' }, theme, context).render(120),
-    ['● Code Map · outline · workflowRenderers'],
-  )
 
   const recallSearch = workflowRenderers('recall_search')
   assert.deepEqual(

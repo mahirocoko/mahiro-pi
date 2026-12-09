@@ -115,11 +115,7 @@ const owners = {
   './extensions/mahiro-agent-memory.ts': 'docs/agent-memory.md',
   './extensions/mahiro-continuity.ts': 'docs/agent-memory.md#historical-recall-and-quoted-notes',
   './extensions/mahiro-native-utilities.ts': 'docs/utilities.md',
-  './extensions/mahiro-code-map.ts': 'docs/utilities.md#code-map',
   './extensions/mahiro-goal.ts': 'docs/workflows.md#goals',
-  './extensions/mahiro-code-evidence.ts': 'docs/workflows.md#code-evidence',
-  './extensions/mahiro-ux-workflow.ts': 'docs/workflows.md#ux-workflow',
-  './extensions/mahiro-execution-run.ts': 'docs/workflows.md#execution-run',
   './extensions/mahiro-claude-ui.ts': 'docs/claude-ui.md',
 }
 for (const entry of manifest.pi.extensions) {

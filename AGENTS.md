@@ -58,8 +58,8 @@ dated source records, not current installation instructions.
 
 ## Protected contracts
 
-- Preserve the manifest's 13-entry order: the existing bootstrap (TypeScript,
-  for Pi's public loader), one Root guard, ten features, then the rendering-only
+- Preserve the manifest's 9-entry order: the existing bootstrap (TypeScript,
+  for Pi's public loader), one Root guard, six features, then the rendering-only
   UI adapter. Bootstrap activates `lib/kernel/` independently before optional
   Root enforcement. The optional theme never
   activates itself. See `docs/claude-ui.md` for runtime Apply versus explicit
@@ -77,7 +77,7 @@ dated source records, not current installation instructions.
   ABI boundaries. Keep one native-MJS shared registry across Jiti/native loaders,
   generation-conditional cleanup and exact private-memory authority. Startup
   provisions nothing. Missing kernel readiness is a diagnostic, never a global
-  tool-call gate. Goal, Evidence, UX, Execution Run, Code Map and RTK use ordinary
+  tool-call gate. Goal and RTK use ordinary
   public PSS permissions, including wildcard/session rules, not exact DATA attestation.
   Preserve primary-session, revision, root binding and owner-lock invariants.
 - `lib/guards/` owns thin final native execution enforcement: lightweight secret

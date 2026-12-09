@@ -1082,7 +1082,7 @@ test('source contract: no execution/context/history/private hooks, settings writ
     './themes/mahiro-nordic-dark.json',
   ])
   assert.equal(pkg.pi.extensions.at(-1), './extensions/mahiro-claude-ui.ts')
-  assert.equal(pkg.pi.extensions.length, 13)
+  assert.equal(pkg.pi.extensions.length, 9)
   const bootstrap = readFileSync(new URL('../lib/bootstrap.ts', import.meta.url), 'utf8')
   assert.match(
     bootstrap,

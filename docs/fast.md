@@ -1,7 +1,7 @@
 # Fast Exploration and Snapshot (`mahiro-fast`)
 
 `extensions/mahiro-fast.ts` is an **opt-in** Pi accelerator extension inspired by `agy-fast`.
-It stays outside the default 13-entry `package.json` `pi.extensions` manifest and loads only
+It stays outside the default 9-entry `package.json` `pi.extensions` manifest and loads only
 when explicitly enabled.
 
 ## Opt-in usage

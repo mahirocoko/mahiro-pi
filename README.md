@@ -58,14 +58,13 @@ profile selection, restriction failures and upgrades.
 | [UI and theme](docs/claude-ui.md) | Neko-Stack header, individual tool rows, historical edit diffs, submitted-content write previews and explicit appearance controls |
 | [Status and notifications](docs/status.md) | Compact statusline, cache-only usage inspector, Git/context/RTK status, streaming activity and completion voice |
 | [RTK](docs/rtk.md) | Off/on native Bash filtering under current PSS authority, explicit rewrite previews and a native dashboard for upstream usage estimates |
-| [Trim-2](docs/trim.md) | Optional, explicitly requested previews of saved Bash logs with exact original recovery in Pi and T3 Code |
 | [Fast exploration and edits](docs/fast.md) | Opt-in workspace snapshot, bounded outline/slice/edit/check tools under PSS and secret guards and offline benchmark |
 | [Memory and recall](docs/agent-memory.md) | Private Markdown/Git knowledge, scoped drafts, bounded lexical retrieval and separately screened historical quotations |
 | [Letta memory roadmap](docs/letta-parity-roadmap.md) | Direct current-upstream implementation plan; historical scores and proof ladders are not work drivers |
 | [Guards and permissions](docs/guards.md) | One Root guard, public permission resolution, final-argument checks and filtered configuration helpers |
 | [Project skill-learning pilot](docs/skill-learning.md) | Opt-in verifier-gated project skills across repos and Git worktrees, with profile-wide defaults, turn signals, load telemetry, rollback and a read-only Palace view |
-| [Workflow tools](docs/workflows.md) | Readable tool cards, owner-delegating inspector, Goals, Code Evidence, UX handoffs and execution coordination metadata |
-| [Utilities](docs/utilities.md) | Naturally chosen multi-step tracking, branch-local steps, editable staging, response copying, realignment, clock and Code Map |
+| [Workflow tools](docs/workflows.md) | Readable tool cards, owner-delegating inspector and Goals |
+| [Utilities](docs/utilities.md) | Naturally chosen multi-step tracking, branch-local steps, editable staging, response copying, realignment and clock |
 | [Integrations](docs/integrations.md) | Optional parent-scoped Herdr worker counts and private Web receipts enabled by one-time profile setup |
 | [Identity assets](docs/identity-assets.md) | Human-selected black-cat mark, production mascot poses, fixed-size exports and usage boundaries |
 
@@ -80,9 +79,6 @@ profile selection, restriction failures and upgrades.
 /mh-memory status        Memory readiness, automatic policy and authorized lifecycle
 /mh-memory help          Setup and draft/publication boundaries
 /mh-goal help            Goal controls
-/mh-evidence help        Evidence collection and report controls
-/mh-ux help              UX direction and review gates
-/mh-run help             Execution coordination controls
 /realign [focus]         Reorient around current rules and evidence
 /mh-copy-code            Copy a response or code block from this branch
 /mh-todos                Todos: session steps, dependencies and session-local settings

@@ -694,7 +694,6 @@ test('owned upgrade preserves exact canonical opt-in extensions without auto-ena
       join(product, 'extensions/mahiro-worker-activity.ts'),
       join(product, 'extensions/mahiro-orchestrator.ts'),
       join(product, 'extensions/mahiro-fast.ts'),
-      join(product, 'extensions/mahiro-trim.ts'),
     ]
     const configured = [join(product, 'lib/guards/bootstrap.ts'), ...optIns]
     put(settings, { packages: [product], extensions: [...configured, optIns[2]] })

@@ -33,21 +33,6 @@ export const featureNamespaces = (profile: string) => [
     tools: ['mh_get_goal', 'mh_create_goal', 'mh_update_goal', 'mh_clear_goal'],
   },
   {
-    prefix: 'code_evidence_state',
-    root: join(profile, 'workflow/evidence'),
-    tools: ['mh_code_evidence'],
-  },
-  {
-    prefix: 'ux_workflow_state',
-    root: join(profile, 'workflow/ux-workflow'),
-    tools: ['mh_get_ux_workflow', 'mh_create_ux_workflow', 'mh_update_ux_workflow'],
-  },
-  {
-    prefix: 'execution_run_state',
-    root: join(profile, 'workflow/execution-run'),
-    tools: ['mh_execution_run'],
-  },
-  {
     prefix: 'rtk_state',
     root: join(profile, 'preferences/rtk'),
     tools: ['mh_rtk'],
@@ -77,7 +62,6 @@ export const sessionTrackingTools = [
 export function featureGrants(profile: string) {
   return [
     ...sessionTrackingTools,
-    'mh_code_map',
     ...featureNamespaces(profile).flatMap(({ prefix, root, tools }) => [
       ...tools,
       `${prefix}_data_${hash(root)}`,

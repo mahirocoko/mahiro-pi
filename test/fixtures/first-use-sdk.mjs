@@ -160,7 +160,7 @@ const open = async () => {
   assert.deepEqual(loader.getExtensions().errors, [])
   const manifest = JSON.parse(fs.readFileSync(path.join(product, 'package.json'), 'utf8')).pi.extensions
   const loaded = loader.getExtensions().extensions.map((extension) => extension.path)
-  assert.equal(manifest.length, 13)
+  assert.equal(manifest.length, 9)
   for (const entry of manifest)
     assert.equal(loaded.filter((entryPath) => entryPath === path.join(product, entry)).length, 1, entry)
   const created = await sdk.createAgentSession({
@@ -295,9 +295,6 @@ try {
     ['memory.topics', 'agent_memory_read', { topic: '*', limit: 4 }],
     ['recall.empty-search', 'recall_search', { query: 'SYNTHETIC_ABSENT', crossProject: true }],
     ['goal.empty', 'mh_get_goal', {}],
-    ['evidence.empty', 'mh_code_evidence', { action: 'get' }],
-    ['ux.empty', 'mh_get_ux_workflow', {}],
-    ['run.empty', 'mh_execution_run', { operation: 'get' }],
     ['tasks.empty', 'mh_task_list', {}],
     ['rtk.status', 'mh_rtk', { operation: 'status' }],
   ])
@@ -332,13 +329,6 @@ try {
       assert.doesNotMatch(result.text, /SYNTHETIC_(?:NPM|ENV|PYPI)_VALUE|BEGIN CERTIFICATE/)
     })
   }
-  // Safe metadata-only Code Map must work from the installer's own named grant,
-  // without the fixture repairing a first-use omission in public policy.
-  await step('code-map.installed-grant', 'mh_code_map', {
-    intent: 'exact',
-    query: 'synthetic',
-    path_hints: ['safe.txt'],
-  })
   // Verify content, not merely the absence of a native error.
   const snapshot = await step('memory.draft-base', 'agent_memory_read', {})
   await step('memory.edit-draft', 'agent_memory_edit', {
@@ -436,95 +426,11 @@ try {
       })
     }
   }
-  await step('ux.create', 'mh_create_ux_workflow', {
-    summary: 'Synthetic UX metadata, no product acceptance',
-  })
-  const ux = await step('ux.read-created', 'mh_get_ux_workflow', {})
-  const uxRevision = ux?.data?.workflow?.revision ?? ux?.data?.run?.revision
-  if (uxRevision)
-    await step('ux.update-frame', 'mh_update_ux_workflow', {
-      action: 'set_frame',
-      expected_revision: uxRevision,
-      problem: 'Exercise synthetic metadata',
-      audience: 'Fixture',
-      desired_outcome: 'Read back revision',
-      constraints: [],
-    })
-  await step('run.create', 'mh_execution_run', {
-    operation: 'create',
-    summary: 'Synthetic coordination only',
-    acceptance_criteria: ['Inspect fixture metadata'],
-    non_goals: ['Execute workers'],
-    protected_contracts: ['No live inference'],
-    open_questions: [],
-    suggested_checks: ['Inspect native result'],
-    worktree_refs: ['fixture'],
-    targets: [
-      {
-        id: 'scratch',
-        path: 'scratch.txt',
-        intent: 'Disposable test target',
-        worktree_ref: 'fixture',
-        access: 'read',
-        writer_lane_id: null,
-        reader_lane_ids: [],
-      },
-    ],
-  })
-  const run = await step('run.read-created', 'mh_execution_run', { operation: 'get' })
-  const runValue = run?.data?.run
-  if (runValue)
-    await step('run.add-lane', 'mh_execution_run', {
-      operation: 'update',
-      action: 'add_lane',
-      expected_run_id: runValue.id,
-      expected_revision: runValue.revision,
-      lane_id: 'verify',
-      required: false,
-      executor_kind: 'main_agent',
-      role: 'verify',
-      summary: 'Metadata only',
-      worktree_ref: 'fixture',
-    })
-  // Evidence collection respects path denials, even for synthetic secrets. Then remove
-  // only the fixture canary to permit full ordinary collection; never relax the deny.
-  await step(
-    'evidence.denied-source',
-    'mh_code_evidence',
-    { action: 'collect', workspace: project },
-    denied('Evidence source read path denied'),
-    true,
-  )
-  assert.equal(fs.readFileSync(path.join(project, '.env'), 'utf8'), 'SYNTHETIC_CANARY=not-a-secret\n')
-  fs.unlinkSync(path.join(project, '.env'))
-  const collected = await step('evidence.collect', 'mh_code_evidence', {
-    action: 'collect',
-    workspace: project,
-  })
-  const report = collected?.data?.report ?? collected?.data
-  if (report)
-    await step('evidence.record', 'mh_code_evidence', {
-      action: 'record',
-      workspace: project,
-      expected_revision: report.revision,
-      kind: 'test',
-      result: 'observed',
-      summary: 'Fixture native write/edit read back',
-      command: 'descriptive-only',
-    })
 
   // Public PSS explicit denial controls, re-read by the real service on native dispatch.
   writePolicy({ ...explicit, permission: { ...explicit.permission, mh_get_goal: 'deny' } })
   // PSS hides explicitly denied tools from native dispatch; the host reports them as not found.
   await step('pss.tool-deny', 'mh_get_goal', {}, denied('Tool mh_get_goal not found'), true)
-  writePolicy({ ...explicit, permission: { ...explicit.permission, mh_code_map: 'deny' } })
-  await step(
-    'pss.code-map-deny',
-    'mh_code_map',
-    { intent: 'exact', query: 'synthetic' },
-    denied('Tool mh_code_map not found'),
-    true,
-  )
   writePolicy(explicit)
   const memoryCapability = `managed_memory_${sha(path.join(profile, 'memory'))}`
   writePolicy({ ...explicit, permission: { ...explicit.permission, [memoryCapability]: 'deny' } })
@@ -544,7 +450,6 @@ try {
   fs.unlinkSync(path.join(project, '.env'))
   await step('pss.memory-restored', 'agent_memory_read', { path: 'Core.md' })
   await step('pss.tool-restored', 'mh_get_goal', {})
-  await step('pss.code-map-restored', 'mh_code_map', { intent: 'exact', query: 'synthetic' })
 
   const helper = installRTKHelper(disposable)
   process.env.PATH = `${helper.bin}:${previous.PATH}`
@@ -595,9 +500,6 @@ try {
     '/mh-memory status',
     '/mh-rtk status',
     '/mh-goal status',
-    '/mh-evidence status',
-    '/mh-ux status',
-    '/mh-run status',
     '/mh-copy-code',
     '/mh-queue',
     '/mh-todos',
@@ -646,10 +548,6 @@ try {
     await open()
     for (const [tool, args] of [
       ['mh_get_goal', {}],
-      ['mh_code_evidence', { action: 'get' }],
-      ['mh_get_ux_workflow', {}],
-      ['mh_execution_run', { operation: 'get' }],
-      ['mh_code_map', { intent: 'outline', query: 'fixture' }],
       ['mh_rtk', { operation: 'status' }],
       ['mh_task_list', {}],
     ])
@@ -657,9 +555,6 @@ try {
     await step(`${policyMode}.goal-create`, 'mh_create_goal', {
       objective: 'Synthetic ordinary-permission creation',
       criteria: [{ text: 'Metadata persisted', owner: 'agent' }],
-    })
-    await step(`${policyMode}.ux-create`, 'mh_create_ux_workflow', {
-      summary: 'Synthetic ordinary-permission UX creation',
     })
     // Maintained private memory deliberately has stricter exact-root authority.
     await step(

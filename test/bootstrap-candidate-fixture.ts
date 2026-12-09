@@ -17,7 +17,7 @@ export async function stageBootstrapCandidate(options: { skills?: boolean } = {}
   const bootstrap = await import(pathToFileURL(path.join(stage.primary, 'lib/bootstrap.ts')).href)
   assert.equal(
     JSON.parse(fs.readFileSync(path.join(productRoot, 'package.json'), 'utf8')).pi.extensions.length,
-    13,
+    9,
   )
   return {
     ...stage,

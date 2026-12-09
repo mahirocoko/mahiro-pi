@@ -1,17 +1,5 @@
 # Third-party notices
 
-## Optional Caveman trim-2 helper
-
-`lib/trim/build.sh` compiles the unmodified public
-[`engine/trim2`](https://github.com/JuliusBrussee/caveman/tree/41d4d9afb04a62a4ced3285326998b44895493b1/engine/trim2)
-package and embedded model at commit `41d4d9afb04a62a4ced3285326998b44895493b1`
-into a local WebAssembly helper. Caveman is Copyright 2026 Julius Brussee.
-The builder includes the pinned Apache-2.0 license and Caveman notice, plus
-BSD-3-Clause Go notices for the Go-derived math and Go runtime, alongside the
-helper. Mahiro supplies the stdio adapter and restrictive WebAssembly host;
-no upstream source, model artifact, router, or brand assets are shipped in
-this repository.
-
 ## cc-my-pi dark theme
 
 `themes/mahiro-claude-dark.json` adapts only the optional palette from

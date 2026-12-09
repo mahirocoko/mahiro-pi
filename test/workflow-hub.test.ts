@@ -153,11 +153,16 @@ test('hub groups multiple workflow surfaces under Workflows and supports Back to
       },
     },
   )
-  registerWorkflowCommand(h.pi, 'mh-evidence', {
-    handler: async (args: string) => {
-      calls.push(`evidence:${args}`)
+  registerWorkflowCommand(
+    h.pi,
+    'mh-workflow-two',
+    {
+      handler: async (args: string) => {
+        calls.push(`workflow-two:${args}`)
+      },
     },
-  })
+    { group: 'workflows' },
+  )
   registerWorkflowSurface(h.pi, {
     id: 'tasks',
     label: 'Todos',
@@ -168,7 +173,7 @@ test('hub groups multiple workflow surfaces under Workflows and supports Back to
   registerWorkflowHub(h.pi)
   await h.emit('session_start')
   const picks: Array<string | undefined> = [
-    'Workflows (Goal / Evidence / UX / Run) ▸',
+    'Workflows ▸',
     'Goal · /mh-goal',
     undefined, // Esc/← inside Goal steps back to Workflows
     undefined, // Esc/← inside Workflows steps back to /mh

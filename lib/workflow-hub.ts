@@ -24,7 +24,7 @@ const globals = globalThis as typeof globalThis & { [ownersKey]?: Surfaces }
 const owners = (globals[ownersKey] ??= new WeakMap())
 
 const HUB_ORDER = ['mh-memory', 'tasks', 'queue', 'mh-rtk', 'usage', 'mh-skills', 'appearance'] as const
-const WORKFLOW_GROUP_LABEL = 'Workflows (Goal / Evidence / UX / Run) ▸'
+const WORKFLOW_GROUP_LABEL = 'Workflows ▸'
 
 const DEFAULT_SURFACE_META: Record<string, { menuLabel: string; description: string }> = {
   'mh-memory': {
@@ -58,18 +58,6 @@ const DEFAULT_SURFACE_META: Record<string, { menuLabel: string; description: str
   'mh-goal': {
     menuLabel: 'Goal  open',
     description: 'Mission objective, plan steps, blockers and human approval · /mh-goal',
-  },
-  'mh-evidence': {
-    menuLabel: 'Code Evidence  open',
-    description: 'Recorded verification runs, checks, blockers and clear controls · /mh-evidence',
-  },
-  'mh-ux': {
-    menuLabel: 'UX Workflow  open',
-    description: 'Design brief, prototype direction, review and human approval · /mh-ux',
-  },
-  'mh-run': {
-    menuLabel: 'Execution Run  open',
-    description: 'Bounded execution run items, pause/resume and clear controls · /mh-run',
   },
 }
 
@@ -253,14 +241,11 @@ export function registerWorkflowCommand(
   pi.registerCommand(name, command)
   const labels: Record<string, string> = {
     'mh-goal': 'Goal',
-    'mh-evidence': 'Code Evidence',
-    'mh-ux': 'UX Workflow',
-    'mh-run': 'Execution Run',
     'mh-rtk': 'RTK',
     'mh-memory': 'Managed Memory',
     'mh-skills': 'Learned Skills',
   }
-  const defaultGroup = ['mh-goal', 'mh-evidence', 'mh-ux', 'mh-run'].includes(name) ? 'workflows' : undefined
+  const defaultGroup = name === 'mh-goal' ? 'workflows' : undefined
   registerWorkflowSurface(pi, {
     id: name,
     label: `${labels[name] ?? name} · /${name}`,
@@ -543,7 +528,7 @@ export function registerWorkflowHub(pi: ExtensionAPI) {
               {
                 value: WORKFLOW_GROUP_LABEL,
                 label: `Workflows  ${workflowEntries.length} surfaces ▸`,
-                description: 'Goal, Code Evidence, UX Workflow and Execution Run controls',
+                description: 'Workflow controls',
               },
             ]
           : []),

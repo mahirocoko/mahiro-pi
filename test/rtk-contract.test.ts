@@ -12,16 +12,16 @@ const files = (dir: string): string[] =>
     .filter((e) => e.name !== 'node_modules' && e.name !== 'test')
     .flatMap((e) => (e.isDirectory() ? files(`${dir}/${e.name}`) : [`${dir}/${e.name}`]))
 
-test('retired Saved Models has no executable, manifest, guard ABI, provenance or format surface; actual/mirrored guards-first13 retain exact order', () => {
+test('retired Saved Models has no executable, manifest, guard ABI, provenance or format surface; actual/mirrored guards-first9 retain exact order', () => {
   const declaration = JSON.parse(text('test/candidate-extensions.json'))
   const pkg = JSON.parse(text('package.json'))
-  assert.equal(declaration.active.length, 13)
+  assert.equal(declaration.active.length, 9)
   assert.deepEqual(pkg.pi.extensions, declaration.active)
-  assert.equal(declaration.candidate.length, 13)
+  assert.equal(declaration.candidate.length, 9)
   assert.deepEqual(declaration.candidate, declaration.active)
   assert.deepEqual(declaration.active.slice(0, 2), ['./lib/guards/bootstrap.ts', './lib/guards/index.ts'])
-  assert.equal(declaration.active.slice(2, 12).length, 10)
-  assert.equal(declaration.active[12], './extensions/mahiro-claude-ui.ts')
+  assert.equal(declaration.active.slice(2, 8).length, 6)
+  assert.equal(declaration.active[8], './extensions/mahiro-claude-ui.ts')
   for (const file of [
     'lib/model-profiles.ts',
     'extensions/mahiro-model-profiles.ts',
@@ -66,8 +66,8 @@ test('current context owns real RTK helper semantics and retirement, not the his
   const rtk = text('docs/rtk.md').replace(/\s+/g, ' ')
   const guards = text('docs/guards.md').replace(/\s+/g, ' ')
   // Assert the graph contract, not an internal migration label in every guide.
-  assert.match(text('AGENTS.md'), /13-entry order/)
-  assert.match(text('docs/bootstrap.md'), /guards-first13/)
+  assert.match(text('AGENTS.md'), /9-entry order/)
+  assert.match(text('docs/bootstrap.md'), /guards-first9/)
   assert.match(text('README.md'), /\(docs\/guards\.md\)/)
   assert.match(text('README.md'), /\(docs\/rtk\.md\)/)
   assert.match(text('docs/README.md'), /\(rtk\.md\)/)

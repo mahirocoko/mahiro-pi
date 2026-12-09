@@ -17,7 +17,6 @@
 - [Status and notifications](status.md) — compact footer, `/mh-usage`, activity,
   supported cached quota boundaries and completion voice.
 - [RTK](rtk.md) — off/on native execution, usage dashboard, explicit previews and permission boundaries.
-- [Trim-2 log previews](trim.md) — optional local Bash log previews and exact original recovery in Pi and T3 Code.
 - [Fast exploration and edits](fast.md) — opt-in immutable `SessionStart` workspace snapshot, bounded `mh_fast_outline`, `mh_fast_slices`, `mh_fast_apply_edits` and `mh_fast_run_checks` tools under PSS/secret guards and offline JSONL benchmark.
 - [Memory and historical recall](agent-memory.md) — live ABI1/ABI2 maintained knowledge, discovery,
   editable starter, ordinary engine, readiness/policy limits, scoped writing,
@@ -35,11 +34,9 @@
 - [Project skill-learning pilot](skill-learning.md) — verifier-gated project skills across repos and Git worktrees, with profile-wide defaults, turn signals, load telemetry and rollback.
 - [Orchestrator trial](orchestrator.md) — optional per-session toggle and one guarded background writer.
 - [Workflow tools](workflows.md) — [on-demand `/mh` inspector](workflows.md#on-demand-workflow-inspector),
-  readable tool cards, [Goals](workflows.md#goals),
-  [Code Evidence](workflows.md#code-evidence), [UX workflow](workflows.md#ux-workflow)
-  and [Execution Run](workflows.md#execution-run).
-- [Utilities and Code Map](utilities.md) — natural multi-step tracking and [session steps](utilities.md#session-steps),
-  [editable staging](utilities.md#editable-staging-queue), guidance, copy, clock and navigation.
+  readable tool cards and [Goals](workflows.md#goals).
+- [Utilities](utilities.md) — natural multi-step tracking and [session steps](utilities.md#session-steps),
+  [editable staging](utilities.md#editable-staging-queue), guidance, copy and clock.
 - [Herdr integrations](integrations.md) — optional worker counts and private Web observation.
 - [Identity assets](identity-assets.md) — selected black-cat character mark, production poses,
   export manifest, usage constraints and legal boundary.

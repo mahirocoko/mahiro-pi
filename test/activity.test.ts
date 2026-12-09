@@ -381,7 +381,7 @@ test('status owns the activity line and does not register a new resource or usag
     /\/\s*4|characters|setWidget|setFooter|getSubagents|hasPendingMessages|worker-activity/,
   )
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
-  assert.equal(pkg.pi.extensions.length, 13)
+  assert.equal(pkg.pi.extensions.length, 9)
   assert.equal(pkg.pi.extensions.at(-1), './extensions/mahiro-claude-ui.ts')
   assert.equal(pkg.pi.extensions.includes('./extensions/mahiro-status.ts'), true)
 })
