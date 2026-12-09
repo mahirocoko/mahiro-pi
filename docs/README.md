@@ -43,6 +43,7 @@
 
 - [Development and release](development.md) — scoped fast/focused checks, explicit heavy release tiers,
   disposable fixture ownership, whole-state budget and source artifacts.
+- [v0.24.0 source release record](releases/0.24.0.md) — opt-in `/mh-loop` bounded in-session continuation extension, shared loop core, and standalone `pnpm loop:run` outer loop runner with independent read-only verifier.
 - [v0.23.0 source release record](releases/0.23.0.md) — remove unused workflow extensions, disconnected synthetic local memory, and unused native-utility commands while promoting `mahiro-fast` into the default 10-entry manifest.
 - [v0.22.3 source release record](releases/0.22.3.md) — remove automatic continuity `before_agent_start` note injection while keeping explicit recall on demand, and tighten skill-learning same-operation recovery matching, read-only lookup filtering, and credential/path redaction.
 - [v0.22.2 source release record](releases/0.22.2.md) — batched ABI2 Palace export/verify and history patch reads, plus formatted plain-Unicode `/mh-memory status` output with raw `/mh-memory status json`.
