@@ -39,6 +39,7 @@
     "install:profile": "node scripts/cli/install.mjs",
     "memory:maintenance": "node scripts/cli/memory-maintenance.mjs",
     "goal:preview": "node scripts/cli/goal-preview.mjs",
+    "loop:run": "node scripts/cli/loop-run.mjs",
     "skill:learning": "node scripts/cli/skill-learning.mjs",
     "test": "pnpm check:source",
     "test:memory-recovery": "node --import ./test/public-dependency-loader.mjs --test --test-concurrency=1 --test-name-pattern='foreground cancellation|retained integration refuses|explicit retained proposal integration|prepare refuses retained canonical lock' test/agent-memory-engine.test.ts test/agent-memory-reflection-runtime.test.ts test/agent-memory-tree-lifecycle.test.ts",

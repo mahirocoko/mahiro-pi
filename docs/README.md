@@ -31,7 +31,7 @@
 - [Agents and skills](agents.md) — package-owned role registration and commit authorization.
 - [Project skill-learning pilot](skill-learning.md) — verifier-gated project skills across repos and Git worktrees, with profile-wide defaults, turn signals, load telemetry and rollback.
 - [Orchestrator trial](orchestrator.md) — optional per-session toggle and one guarded background writer.
-- [Bounded loop trial](loop.md) — opt-in in-session continuation driven by user-configured checks.
+- [Bounded loop trial](loop.md) — opt-in in-session continuation and a standalone runner with independent review.
 - [Workflow tools](workflows.md) — [on-demand `/mh` inspector](workflows.md#on-demand-workflow-inspector),
   readable tool cards and [Goals](workflows.md#goals).
 - [Utilities](utilities.md) — persistence advisory, [session steps](utilities.md#session-steps) (`/mh-todos`), `/mh` control center and `/mh-yolo`.

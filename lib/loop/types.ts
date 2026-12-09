@@ -80,6 +80,12 @@ export interface ILoopState {
   stopDetail?: string
 }
 
+export interface ILoopIndependentReviewOutcome {
+  status: 'passed' | 'failed' | 'error' | 'timed_out' | 'aborted'
+  summary: string
+  findings?: readonly string[]
+}
+
 export interface ILoopTransitionInput {
   nowMs: number
   outcome: 'completed' | 'aborted' | 'error'
@@ -88,6 +94,7 @@ export interface ILoopTransitionInput {
   modelBlocked?: ILoopModelBlock
   verifyDeniedError?: string
   verify?: ILoopVerifySnapshot
+  independentReview?: ILoopIndependentReviewOutcome
 }
 
 export interface ILoopTransitionResult {

@@ -238,6 +238,58 @@ test('wall-time expiry wins over passing, denied, and incomplete verification', 
   }
 })
 
+test('independent review gates a complete deterministic pass', () => {
+  const independentReview = { status: 'passed', summary: 'Reviewed' } as const
+  assert.equal(
+    decideLoopTransition(start(), input({ verify: success, independentReview })).state.stopReason,
+    'verified_pass',
+  )
+  assert.equal(decideLoopTransition(start(), input({ independentReview })).action, 'continue')
+  assert.equal(
+    decideLoopTransition(start({ maxWallMs: 100 }), input({ verify: success, independentReview })).state
+      .stopReason,
+    'max_wall_time',
+  )
+})
+
+test('independent findings share the normal continuation and same-failure budget', () => {
+  const review = input({
+    verify: success,
+    independentReview: {
+      status: 'failed',
+      summary: ' Missing check ',
+      findings: [' ', ' Add a counterexample '],
+    },
+  })
+  const first = decideLoopTransition(start(), review)
+  assert.equal(first.action, 'continue')
+  assert.match(first.feedback ?? '', /Missing check\n- Add a counterexample/u)
+  const repeat = decideLoopTransition(first.state, review)
+  assert.equal(repeat.state.stopReason, 'same_failure_limit')
+  assert.equal(repeat.state.lastFailureSignature, first.state.lastFailureSignature)
+  assert.equal(decideLoopTransition(start({ maxIterations: 1 }), review).state.stopReason, 'max_iterations')
+})
+
+test('empty findings, verifier errors, timeouts, and aborts cannot pass or continue', () => {
+  for (const status of ['failed', 'error', 'timed_out', 'aborted'] as const) {
+    const review = input({
+      verify: success,
+      independentReview: {
+        status,
+        summary: status === 'failed' ? ' ' : 'Verifier interrupted',
+        findings: [' '],
+      },
+    })
+    const result = decideLoopTransition(start(), review)
+    assert.equal(result.action, 'stop')
+    assert.equal(result.state.stopReason, status === 'aborted' ? 'aborted' : 'verify_denied')
+    assert.equal(
+      result.state.stopDetail,
+      status === 'failed' ? 'Independent verifier failed without findings.' : 'Verifier interrupted',
+    )
+  }
+})
+
 test('armed state, lifecycle retirement and bounded guidance and UTF-8 feedback', () => {
   const armed = createArmedLoopState('test-loop', config)
   assert.equal(armed.status, 'armed')

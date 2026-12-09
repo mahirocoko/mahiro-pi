@@ -1,5 +1,6 @@
 import { computeFailureSignature, sliceLoopUtf8 } from './signature.ts'
 import {
+  type ILoopCheckOutcome,
   type ILoopConfig,
   type ILoopState,
   type ILoopTransitionInput,
@@ -65,9 +66,37 @@ export function decideLoopTransition(state: ILoopState, input: ILoopTransitionIn
   ) {
     return stop('verify_denied', 'Verification did not return a complete result.')
   }
-  if (verify.allPassed) return stop('verified_pass')
+  let failure = verify
+  if (verify.allPassed) {
+    const review = input.independentReview
+    if (!review || review.status === 'passed') return stop('verified_pass')
+    if (review.status === 'aborted') return stop('aborted', review.summary)
+    if (review.status === 'error' || review.status === 'timed_out') {
+      return stop('verify_denied', review.summary || 'Independent verifier failed.')
+    }
 
-  const signature = computeFailureSignature(verify.results)
+    let report = sliceLoopUtf8(review.summary.trim(), 500)
+    for (const finding of review.findings ?? []) {
+      const trimmed = finding.trim()
+      if (!trimmed) continue
+      const prefix = report ? '\n- ' : '- '
+      const remaining = MAX_FEEDBACK_BYTES - Buffer.byteLength(report + prefix)
+      const excerpt = sliceLoopUtf8(trimmed, remaining)
+      if (!excerpt) break
+      report += prefix + excerpt
+      if (excerpt !== trimmed) break
+    }
+    if (!report) return stop('verify_denied', 'Independent verifier failed without findings.')
+    const result: ILoopCheckOutcome = {
+      name: 'independent_verifier',
+      status: 'failed',
+      exitCode: 1,
+      output: report,
+    }
+    failure = { allPassed: false, results: [result], text: report }
+  }
+
+  const signature = computeFailureSignature(failure.results)
   const next = {
     ...state,
     lastFailureSignature: signature,
@@ -90,7 +119,7 @@ export function decideLoopTransition(state: ILoopState, input: ILoopTransitionIn
       { iteration: state.iteration, endedAtMs: nowMs, failureSignature: signature },
     ],
   }
-  return { action: 'continue', state: advanced, feedback: formatContinuationFeedback(advanced, verify) }
+  return { action: 'continue', state: advanced, feedback: formatContinuationFeedback(advanced, failure) }
 }
 
 export function formatContinuationFeedback(state: ILoopState, verify: ILoopVerifySnapshot): string {
