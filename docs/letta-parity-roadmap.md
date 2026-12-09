@@ -81,8 +81,6 @@ quality and must not create more work by themselves.
   strips English/Thai question stopwords while supporting multi-term coverage and
   `|` / `OR` clauses, and `projects/<id>/reference/<group>/<slug>.md` supports nested
   project reference groups.
-- The disconnected `lib/agent-memory/local/**` Git/worktree service remains source
-  experimentation. It is not silently combined with ABI2 or activated by this roadmap.
 - `/mh-memory palace`, `palace close` and `palace json` remain the public Palace
   façade. The installed page now follows the pulled Letta memory-viewer visual grammar
   and omits `.memory.json`-only ledger commits from the rendered commit list when

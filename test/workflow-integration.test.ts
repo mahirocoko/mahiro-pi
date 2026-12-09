@@ -131,7 +131,7 @@ export default function fixture(pi) {
   }
 })
 
-test('public SDK hub opens the same task/queue owners without a model turn or composer mutation', async () => {
+test('public SDK hub opens the same task owner without a model turn or composer mutation', async () => {
   const f = await fixture()
   try {
     const task = await f.invoke('mh_task_create', { subject: 'Hub owner integration ภาษาไทย 👩🏽‍💻' })
@@ -140,7 +140,6 @@ test('public SDK hub opens the same task/queue owners without a model turn or co
     const draft = f.composerEditor.getText()
     const before = f.runtime.session.sessionManager.getEntries().length
     await f.command('mh', ['Todos', undefined])
-    await f.command('mh', ['Queue / staging', undefined])
     assert.equal(
       f.runtime.session.sessionManager.getEntries().length,
       before,
@@ -158,18 +157,16 @@ test('public SDK hub opens the same task/queue owners without a model turn or co
   }
 })
 
-test('public SDK reload rebinds hub surfaces to fresh task/queue owners, preserving one branch journal', async () => {
+test('public SDK reload rebinds hub surfaces to fresh task owners, preserving one branch journal', async () => {
   const f = await fixture()
   try {
     const task = await f.invoke('mh_task_create', { subject: 'Retained step before genuine reload' })
-    const old = f.current()
     const prior = f.runtime.session.sessionManager
       .getEntries()
       .filter((entry) => entry.type === 'custom')
       .map((entry) => entry.id)
     await f.runtime.session.reload()
     await f.command('mh', ['Todos', undefined])
-    await f.command('mh', ['Queue / staging', undefined])
     const list = await f.invoke('mh_task_list')
     assert.ok(Array.isArray(list.tasks))
     assert.equal(list.tasks.length, 1)
@@ -181,7 +178,6 @@ test('public SDK reload rebinds hub surfaces to fresh task/queue owners, preserv
         .map((entry) => entry.id),
       prior,
     )
-    assert.throws(() => old.queue.view(old.ctx), /retired/)
     assert.deepEqual(f.errors, [])
   } finally {
     await f.dispose()

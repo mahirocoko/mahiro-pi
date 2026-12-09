@@ -160,7 +160,7 @@ const open = async () => {
   assert.deepEqual(loader.getExtensions().errors, [])
   const manifest = JSON.parse(fs.readFileSync(path.join(product, 'package.json'), 'utf8')).pi.extensions
   const loaded = loader.getExtensions().extensions.map((extension) => extension.path)
-  assert.equal(manifest.length, 9)
+  assert.equal(manifest.length, 10)
   for (const entry of manifest)
     assert.equal(loaded.filter((entryPath) => entryPath === path.join(product, entry)).length, 1, entry)
   const created = await sdk.createAgentSession({
@@ -499,9 +499,8 @@ try {
   for (const slash of [
     '/mh-memory status',
     '/mh-rtk status',
+    '/mh-fast status',
     '/mh-goal status',
-    '/mh-copy-code',
-    '/mh-queue',
     '/mh-todos',
     '/mh-ui',
     '/mh-usage',

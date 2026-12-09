@@ -1,18 +1,11 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import type {
-  ExtensionAPI,
-  ExtensionContext,
-  ExtensionUIContext,
-  ThemeBg,
-  ThemeColor,
-} from '@earendil-works/pi-coding-agent'
+import type { ExtensionAPI, ExtensionUIContext, ThemeBg, ThemeColor } from '@earendil-works/pi-coding-agent'
 import type { Component, Terminal } from '@earendil-works/pi-tui'
 import { emptyTasks, isTaskOperation, reduceTasks } from '../lib/session-work/task-model.ts'
 import { orderedTasks } from '../lib/session-work/task-panel.ts'
 import { registerSessionTasks } from '../lib/session-work/tasks.ts'
-import { registerSessionQueue } from '../lib/session-work/queue.ts'
 
 /** Real public SDK/Faux; scripted public UI is not a native terminal or human acceptance. */
 export async function sessionWorkFixture(
@@ -325,8 +318,6 @@ export async function sessionWorkFixture(
     },
     setToolsExpanded() {},
   }
-  let context: ExtensionContext | undefined, api: ExtensionAPI | undefined
-  let queue: ReturnType<typeof registerSessionQueue> | undefined
   const faux = ai.fauxProvider({
     provider: `session-work-${crypto.randomUUID()}`,
     models: [{ id: 'fixture' }],
@@ -365,17 +356,12 @@ export async function sessionWorkFixture(
         extensionFactories: [
           (pi) => {
             factories++
-            api = pi
             const append = pi.appendEntry.bind(pi)
             pi.appendEntry = (type, data) => {
               if (failAppend) throw new Error('Fixture storage unavailable')
               append(type, data)
             }
             registerSessionTasks(pi)
-            queue = registerSessionQueue(pi)
-            pi.on('session_start', (_event, ctx) => {
-              context = ctx
-            })
           },
           ...(options.extensions ?? []),
         ],
@@ -407,10 +393,6 @@ export async function sessionWorkFixture(
       ? sdk.SessionManager.inMemory(cwd)
       : sdk.SessionManager.create(cwd, join(dir, 'sessions')),
   })
-  const current = () => {
-    assert.ok(context && api && queue)
-    return { ctx: context, pi: api, queue }
-  }
   async function invoke(name: string, args: Parameters<typeof ai.fauxToolCall>[1] = {}, expectError = false) {
     faux.setResponses([
       ai.fauxAssistantMessage([ai.fauxToolCall(name, args)], { stopReason: 'toolUse' }),
@@ -481,7 +463,6 @@ export async function sessionWorkFixture(
     tui,
     runtime,
     faux,
-    current,
     invoke,
     textTurn,
     command,

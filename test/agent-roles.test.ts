@@ -41,6 +41,7 @@ test('guards register first and managed/C1 retain their feature registration ord
     './lib/guards/index.ts',
     './extensions/mahiro-status.ts',
     './extensions/mahiro-finish-voice.ts',
+    './extensions/mahiro-fast.ts',
     './extensions/mahiro-agent-memory.ts',
     './extensions/mahiro-continuity.ts',
     './extensions/mahiro-native-utilities.ts',

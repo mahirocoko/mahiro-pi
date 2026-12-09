@@ -861,7 +861,7 @@ export const inspectBootstrap = (
   if (!patch || !permissionPatch || !lock || !workspace) throw new Error('Canonical patch provenance missing')
   assertBootstrapNativeContract(meta, workspace.text, lock.text, patch.hash, permissionPatch.hash)
   // The source plan binds both authored patches/lock. Existing memory/bootstrap
-  // operations do not require Code Map/Goal authority or claim the installed
+  // operations do not require Goal authority or claim the installed
   // owner is patched; those tools separately require winning-surface metadata.
   const dependencies: BootstrapPlan['dependencies'] = {
     subagents: '',
@@ -951,19 +951,21 @@ export const inspectBootstrap = (
     )
       throw new Error('Unsupported extension settings')
     // Keep direct entries exact: SDK resource identity deduplicates bootstrap;
-    // additive opt-in extensions outside the 9-entry manifest stay preserved
-    // only when already configured by exact canonical path.
+    // additive opt-in extensions outside the 10-entry manifest stay preserved
+    // only when already configured by exact canonical path. Exact canonical
+    // `extensions/mahiro-fast.ts` is stripped now that the default manifest loads it.
     const currentBootstrap = join(product, 'lib/guards/bootstrap.ts')
     const legacyBootstrap = join(product, 'lib/guards/bootstrap.mjs')
+    const fastExtension = join(product, 'extensions/mahiro-fast.ts')
     const ownedEntries = [
       currentBootstrap,
       join(product, 'extensions/mahiro-worker-activity.ts'),
       join(product, 'extensions/mahiro-orchestrator.ts'),
-      join(product, 'extensions/mahiro-fast.ts'),
     ]
     const normalizedExtensions: string[] = []
     for (const raw of explicitExtensions) {
       const entry = raw === legacyBootstrap ? currentBootstrap : raw
+      if (entry === fastExtension) continue
       if (!normalizedExtensions.includes(entry)) normalizedExtensions.push(entry)
     }
     for (const entry of normalizedExtensions)

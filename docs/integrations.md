@@ -11,7 +11,7 @@ sends messages or makes the parent's completion depend on background work.
 
 With explicit profile-configuration approval, register this canonical extension
 once in the intended Pi profile's public `settings.json` extension list, preserving
-other entries. It stays outside the guards-first9 package manifest. Create a
+other entries. It stays outside the guards-first10 package manifest. Create a
 regular, non-linked, owner-private (0600) `herdr-web.json` in the same Pi agent
 directory (`~/.pi/agent` or explicit `PI_CODING_AGENT_DIR`):
 

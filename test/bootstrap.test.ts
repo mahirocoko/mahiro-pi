@@ -686,21 +686,25 @@ test('owned upgrade rejects filtered/unsupported aliases, guard exclusions, syml
   })
 })
 
-test('owned upgrade preserves exact canonical opt-in extensions without auto-enabling or relaxing override checks', () => {
+test('owned upgrade preserves exact canonical opt-in extensions and strips promoted mahiro-fast without relaxing override checks', () => {
   fixture((root, r) => {
     r.components = { packages: true }
     const settings = join(r.agentDir, 'settings.json')
     const optIns = [
       join(product, 'extensions/mahiro-worker-activity.ts'),
       join(product, 'extensions/mahiro-orchestrator.ts'),
-      join(product, 'extensions/mahiro-fast.ts'),
     ]
+    const promotedFast = join(product, 'extensions/mahiro-fast.ts')
     const configured = [join(product, 'lib/guards/bootstrap.ts'), ...optIns]
-    put(settings, { packages: [product], extensions: [...configured, optIns[2]] })
+    put(settings, { packages: [product], extensions: [...configured, promotedFast, optIns[1]] })
     const plan: BootstrapPlan = inspectBootstrap(r)
     assert.deepEqual(JSON.parse(plan.changes.find((c) => c.path === settings)!.next).extensions, configured)
     applyBootstrap(plan, plan.digest)
     assert.deepEqual(parse(settings).extensions, configured)
+
+    put(settings, { packages: [product], extensions: [promotedFast] })
+    const fastOnlyPlan: BootstrapPlan = inspectBootstrap(r)
+    assert.deepEqual(JSON.parse(fastOnlyPlan.changes.find((c) => c.path === settings)!.next).extensions, [])
 
     put(settings, { packages: [product] })
     const omittedPlan: BootstrapPlan = inspectBootstrap(r)
@@ -710,7 +714,12 @@ test('owned upgrade preserves exact canonical opt-in extensions without auto-ena
     const alias = join(root, 'neutral-opt-in-owner')
     symlinkSync(product, alias)
     for (const entry of [
-      ...optIns.flatMap((optIn) => [`-${optIn}`, `+${optIn}`, `!${optIn}`, relative(r.agentDir, optIn)]),
+      ...[...optIns, promotedFast].flatMap((entryPath) => [
+        `-${entryPath}`,
+        `+${entryPath}`,
+        `!${entryPath}`,
+        relative(r.agentDir, entryPath),
+      ]),
       join(alias, 'extensions/mahiro-fast.ts'),
       join(product, 'extensions/mahiro-agent-memory.ts'),
     ]) {

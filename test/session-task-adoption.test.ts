@@ -409,18 +409,23 @@ test('contextual widget bounds open work and hides completed-only batches withou
 })
 
 test('public SDK/Faux: ordinary runs add no task or synthetic guidance entries; completed steps remain inspectable across reload', async () => {
-  const f = await sessionWorkFixture({ memory: true })
+  const requests: string[] = []
+  const f = await sessionWorkFixture({
+    memory: true,
+    extensions: [
+      (pi) => {
+        // Registered after tasks: emulate a later public prompt owner composing the
+        // latest override, then inspect the real SDK's request-local transcript.
+        pi.on('before_agent_start', (event) => {
+          assert.ok(event.systemPrompt.includes('Session-step guidance (generated advisory'))
+          return {
+            systemPrompt: `${event.systemPrompt}\n<mahiro-managed-memory>Fixture projection, not live memory.</mahiro-managed-memory>`,
+          }
+        })
+      },
+    ],
+  })
   try {
-    const requests: string[] = []
-    const pi = f.current().pi
-    // Registered after tasks: emulate a later public prompt owner composing the
-    // latest override, then inspect the real SDK's request-local transcript.
-    pi.on('before_agent_start', (event) => {
-      assert.ok(event.systemPrompt.includes('Session-step guidance (generated advisory'))
-      return {
-        systemPrompt: `${event.systemPrompt}\n<mahiro-managed-memory>Fixture projection, not live memory.</mahiro-managed-memory>`,
-      }
-    })
     for (const text of ['hello', 'Explain a symbol', 'Fix and test across files']) {
       f.faux.setResponses([
         (context) => {

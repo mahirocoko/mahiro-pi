@@ -15,9 +15,7 @@ percentage scores, evidence ladders or mandatory synthetic/browser/verifier phas
 The R0–R8 pages remain dated implementation records, not current gates.
 
 This guide owns the implemented Mahiro memory contract. ABI2 remains the live
-maintained-memory authority and preserves the current private corpus. The disconnected
-`lib/agent-memory/local/**` service remains source experimentation until a separately
-scoped activation decision. Do not combine those systems on paper.
+maintained-memory authority and preserves the current private corpus.
 
 For new memory work, inspect the current upstream owner, port the behavior directly,
 keep only necessary Mahiro authority/privacy/security differences, run the smallest
@@ -34,9 +32,7 @@ not the ordinary ABI2 selector and grants no authority. Configuration, drafts an
 episode metadata stay private.
 The standard installer initializes only an absent root with a generic editable starter;
 it never imports a personal corpus or overwrites existing Core/data.
-Live publication remains ABI1 or ABI2. The approved
-[experimental local Git/worktree service](#experimental-local-gitworktree-service)
-is a synthetic scaffold and is not the installed writer, live prompt, or Palace surface.
+Live publication remains ABI1 or ABI2.
 
 | Path | Purpose |
 | --- | --- |
@@ -425,13 +421,10 @@ not carry file text, credentials, root paths, draft or conflict bodies, or any o
 private corpus. Hashing reads that commit only and does not require a healthy
 mutation journal. `/mh-memory` does not call it, and loading this source does not
 apply, reload or migrate a live root. This is metadata-only export, not content
-capture or backup. The [R6 operator contract](letta-parity-r6.md) inventories current
-user jobs and explicitly unavailable backup/restore, active migration, authority
-cutover and conversation replay workflows. R7 now has a disconnected synthetic
-knowledge-history/diff service API, separate from the installed ABI2 bounded
-first-parent history metadata shown by `/mh-memory palace`. Installed bodies/diffs
-remain unavailable. The standalone fixed-synthetic rehearsal described below is not a
-live parity CLI or active migration API.
+capture or backup. The [R6 operator contract](letta-parity-r6.md) inventories
+unavailable backup/restore, active migration, authority cutover and
+conversation replay workflows. Installed bodies/diffs remain unavailable in the
+installed ABI2 bounded first-parent history metadata shown by `/mh-memory palace`.
 
 ## Compaction provenance and compatibility
 
@@ -1491,392 +1484,6 @@ restored handles, and changes no draft terminal state.
 No real-store invocation, profile activation, install or reload follows from these
 source capabilities or synthetic tests.
 
-## Experimental local Git/worktree service
-
-Live publication remains the ABI1 and ABI2 behavior documented above. Installation
-still selects ABI2 only through the private per-profile record, and an absent
-record still retains ABI1. This section describes an approved experimental
-replacement scaffold. It is not the live writer, live prompt, doctor,
-Palace command, or installer path.
-
-`createSyntheticLocalMemoryService` in `lib/agent-memory/local/service.ts` is a
-single in-process coordinator. It creates its own bare repository at
-`stateRoot/canonical.git` and may reopen only that repository when its identity
-manifest matches. It does not adopt an arbitrary pre-existing Git repository.
-Worker worktrees are linked to that bare repository. There is no parent checkout
-and no `read-tree` reset. `initialFiles` seeds `main` only while the service is
-creating that repository. An open that finds that bare repository and its identity
-manifest, but not a seeded `refs/heads/main`, fails closed. The service does not
-reseed it. Restoring that repository is an explicit repair by its owner. A
-private-root import is a separate authorized step
-and is not implemented here.
-
-The trust boundary is a cooperative current-version service process. Every
-startup, recovery-bearing read, mutation, callback, publication, cleanup and
-migration operation first creates one exclusive sibling
-`<stateRoot>.operation-claim`. It binds a random operation token to the root's
-device/inode and existing version-1 service nonce. Another current-version
-process refuses before reconciliation or mutation. Existing, partial, malformed
-or dead-owner claims are never stolen by PID, age or parent death. Only the exact
-holder removes the claim; root/meta replacement, forced Git interruption or a
-failed release leaves it blocking. Different roots remain independent. A crash
-can therefore make a synthetic root unavailable until a separately reviewed
-recovery mechanism exists.
-
-Another same-user process that ignores the protocol or edits `canonical.git`,
-service state, claim or worktree metadata remains outside the product contract.
-This is not mixed-version or hostile same-user protection. Transcript text and
-worker file writes stay untrusted: paths are checked with `lstat` and
-`O_NOFOLLOW`, Git commands use a fixed argument list and bounded output, and
-publication is the bare `refs/heads/main` ref. Refusing a symlink or hard link
-that is already present is not protection against an ancestor directory being
-swapped during the write. Public Node has no `openat`, so that race is outside
-this contract. A pending commit is published only when its parent count and tree
-match the worker commit and expected parent. Durable job records still support
-restart only after the root has no retained claim; no automatic stale-claim
-recovery is provided.
-
-Synthetic Phase C adds a trajectory owner and a deterministic maintenance
-worker on that coordinator. The harness passes an explicit public-session entry
-array. The service does not read Pi session files, private memory, transcripts,
-reasoning, credentials, `.agent-state`, or a live profile. Each entry carries a
-session id, branch id, ordered entry id, role (`user`, `assistant`, or `tool`),
-bounded text, and timestamp. One contiguous review range starts after that
-branch's watermark. The immutable snapshot, digest, and job kind (`ordinary` or
-`reflection`) are stored on the job record itself. Duplicate ids, non-monotonic
-order, and a branch or session mismatch are refused. Text past the entry bound
-is truncated explicitly. The first entry that does not fit the range budget, and
-every entry after it, stays deferred. The watermark never advances past omitted
-text. A compaction boundary does not drop an unreviewed pre-compaction prefix.
-Forks keep separate watermarks. Settlement of one branch does not gate committed
-reads or ordinary jobs.
-
-`off`, `compaction`, and `step-count` are synthetic constructor config. They do
-not change installer defaults or the live reflection policy. The branch
-watermark advances only after the matching maintenance job is `integrated` or a
-verified `noop`. A failed reflection job can be retried explicitly with the same
-snapshot. `repair-needed` keeps that snapshot; resume/retry cannot resolve it.
-[R5 recovery](letta-parity-r5.md) adds explicit synthetic `repair`/`abandon`
-methods with terminal `repaired`/`abandoned` records, retained conflict evidence
-and **no watermark advancement**, including successful repair. A fresh eligible
-reflection can review the released range from the unchanged watermark only with
-captured-range coverage. A no-op advances once. Restart reads the stored snapshot
-and digest; it does not duplicate a still-held attempt.
-
-The deterministic worker receives the bounded range as untrusted data and a
-worktree adapter for read, list, search, write, edit, delete, and rename. It
-has no shell, Git handle, network, credentials, absolute path or claim token.
-Ordinary workers receive only the job id and the same fenced write operation;
-the production callback no longer receives a raw worktree path. Every adapter
-method checks a per-callback capability before filesystem I/O. The capability
-is revoked in an inner `finally` before staging, failure recording, publication
-or claim release, so a retained method cannot mutate after its callback settles.
-This confines the supplied API; arbitrary JavaScript that independently obtains
-filesystem authority is not an operating-system sandbox. The adapter refuses
-`.git`, symlink traversal and paths outside the worktree. The coordinator remains
-the only Git publisher. There is no installed role descriptor. Reopening this
-service for reflection requires the same synthetic policy and maintenance
-callback. This path is not live and is not selected by installation.
-
-The [R3 trajectory contract](letta-parity-r3.md) refines this synthetic path:
-`step-count` counts only caller-finalized assistant rows after the settled
-watermark. Threshold 25 is supported independently of eight-entry/1024-byte
-worker chunks, within a 128-entry input bound. Settled chunks drain only their
-captured omitted-ID prefix without retriggering; late tails wait for a fresh
-trigger. Held snapshots ignore later tails but reject captured-prefix identity
-changes. Native secret detection replaces a whole matching row before UTF-8
-truncation; the existing `truncated` metadata means redacted **or** truncated.
-Omitted bodies are not persisted or integrity-bound, only their IDs. Receipts
-add bounded, non-persisted progress counts. Replay is immutable, branch/job/digest
-bound and non-executing; it never settles or launches work. None of this changes
-live settings, installed reflection or the roadmap's parity scores.
-
-Phase D adds an optional model maintenance adapter in
-`lib/agent-memory/local/model-worker.ts`. A caller may pass it as the synthetic
-maintenance callback. Each job launches one isolated public SDK session with an
-in-memory transcript, an empty disposable working directory, and only the
-confined workspace tools. The adapter does not read credentials, provider
-catalogs, Pi sessions, or a live profile. Extension, kernel, installer, and
-package-manifest code do not import it. It does not use a subagent role
-descriptor. `maxPromptBytes` counts only the rendered trajectory prompt, not the
-whole model context. Assistant text, tool-call count, serialized tool
-arguments, complete call bytes (tool name plus arguments), and tool-result
-text have separate aggregate caps. A bounded
-deadline aborts that public session cooperatively; it is not an operating-system
-kill, and the supplied runtime is expected to honor the abort. The worker waits
-until that prompt settles before it returns. Final classification uses the
-session's authoritative messages. Timeout outranks overflow, provider, and
-cancelled, and those outrank a later generic tool error. The fixed categories
-are malformed, overflow, cancelled, timeout, provider, and cleanup. Thinking
-content in a thinking-off session is malformed. Ordinary final text with no file writes remains a no-op.
-Those failures throw, so the existing job becomes `failed` and the watermark
-stays put until an explicit retry of that same snapshot. `repair-needed`
-requires explicit coordinator repair or abandonment; neither consumes trajectory.
-Synthetic function
-callbacks remain valid. This adapter is not selected by installation and does
-not publish.
-
-Phase E adds a disconnected committed projection and explicit `Memory(path)`
-reads on this same coordinator. `compilePrompt`, `readMemory`, and `listMemory`
-resolve `refs/heads/main` to one commit, then read only that commit's objects.
-They do not read a reflection worktree, an unintegrated job, a private draft,
-or the process working directory. A later integration is visible on the next
-call. A prompt string that has already been returned stays as it was. Reopening
-the service and compiling the same commit returns the same prompt bytes. There
-is no cache and no profile reload.
-
-The automatic prompt keeps exact text for committed `Core.md`, `index.md`, and,
-when that blob is a regular file, `system/persona.md`. Passing a project id also
-includes that project's `system/overview.md` and `system/conventions.md` when
-those regular blobs exist. This matches the live always-loaded set: Core, index,
-persona, and only the named project's overview and conventions. `system/human/**`,
-reference files, other project files, and every other committed file stay
-deferred. The projection does not summarize them. It lists at most 32 deferred
-paths and reports the true total when more remain. Missing `Core.md` or
-`index.md`, or a compact owner that is a symlink, submodule, or non-regular
-file, fails the projection. An optional compact owner that is simply absent is
-named in `absent`.
-
-| Bound | Value |
-| --- | --- |
-| Prompt file text | 8192 source bytes |
-| Prompt JSON | 48 KiB |
-| Deferred and blocked path lists | 32 |
-| Directory page | 32 immediate children |
-| `Memory(path)` text | 8192 bytes |
-| `Memory(path)` byte offset | at most 262144, and not past the blob |
-
-Truncation keeps an exact UTF-8 prefix and reports `bytes`, `returnedBytes`, and
-`truncated: true`. A directory page is sorted by relative path. `nextOffset` is
-present only when later entries remain. `truncated` on that page means the same
-thing. Only mode `100644` blobs are text. Symlinks, submodules, and any other
-mode fail a read and are not followed. A directory listing may name them with
-kind `symlink`, `submodule`, or `special`, without a target or blob id. Paths
-are portable and relative: an absolute path, a `..` segment, NUL, or a backslash
-is refused. With a project id, another project's `projects/`, `deferred/`, or
-non-legacy `archives/` path is refused. Results carry the commit id and relative
-paths. They do not carry absolute paths, blob ids, or symlink targets.
-
-A tree listing that exceeds the existing 1 MiB Git output bound fails closed.
-Missing paths, a non-commit or malformed object, a replaced service identity, and
-an interrupted integration that has not moved `refs/heads/main` also fail closed
-or continue to show the last published commit. Errors stay on fixed sentences
-such as `Local memory path refused`, `Local memory projection refused`,
-`Local memory repository refused`, and `Local Git object refused`.
-
-Extension, kernel, installer, and profile code do not import this layer. It does
-not call a provider, publish, or select installation.
-
-Phase F adds logical forgetting on this same coordinator. The durable record
-is `forgetting.json` in the service state directory. Workers cannot edit it.
-The record is version 1, bounded to 4096 paths, 4096 blob ids, and 4096
-sources, and at most 512 KiB. Its digest is a SHA-256 of the canonical
-policy. An empty record is written only during the constructor's initial
-setup of a new repository. After that setup, a missing record fails closed
-on the same service instance and on reopen. It is not recreated empty.
-A malformed or digest-mismatched record also fails closed with
-`Local memory forgetting refused`. A well-formed replacement by another
-same-user process remains outside this trust boundary.
-
-`importTombstones` accepts one snapshot shaped for a later canonical import:
-source revision, digest, exact relative paths, Git blob ids, and source
-identities. The snapshot digest is checked. The same snapshot is idempotent.
-A different snapshot with a stale expected policy revision or digest throws
-`Local memory forgetting stale`. A different snapshot presented with the
-current revision and digest throws `Local memory forgetting conflict`.
-`Core.md` and `index.md` cannot be path exclusions, and publication does not
-delete them. A blob id that is the current text of either required owner is
-refused. An older blob id may be imported after those files change. The call
-does not read a private memory root.
-
-When matching files are on current `main`, import writes a removal commit
-whose parent is that `main`, then moves `refs/heads/main` to it. The parent
-stays reachable. There is no history rewrite and no claim of secure erasure.
-The record stores the source revision, source digest, prior `main`, and
-removal commit. If the process stops after that record is durable and before
-the ref moves, the next call on that service, including a reopen, finishes
-the same removal. Forgotten
-paths and exact blob ids are then absent from published `main`.
-
-The same policy filters later reads. Worktrees hide matching files before a
-worker or model maintenance callback runs. A required owner whose blob is
-forbidden is not deleted. The worktree file is replaced with a non-forbidden
-blob from the import's removal commit or prior `main` when that blob exists.
-Decoding keeps a leading U+FEFF. The reconstructed text is written only when
-its Git blob id matches that selected blob.
-Otherwise the worker is not started. Workspace read, list, and search omit
-forbidden bytes, including former Core and index text. Write, edit, and
-rename of a tombstoned path, or of the exact tombstoned bytes, fail with
-`Local memory forgetting refused`. While a tombstone policy is active, delete
-and rename cannot remove `Core.md` or `index.md`. A worker may delete other
-visible files. Deleting or renaming does not remove a tombstone. Staging
-drops a forbidden path before commit, and a worker that tried to add one
-fails without publishing it. Integration strips those paths and blob ids
-from the published tree, including a merge of a commit made before the
-import. If that cleaning leaves the current `main` tree unchanged, the
-service still publishes a two-parent integration commit with that tree
-through the pending update, so the worker commit stays an ancestor of the
-recorded integration. `compilePrompt`, `readMemory`, `listMemory`, and
-`readCommitted` apply the same filter even when `refs/heads/main` is moved
-back to an older commit. A required owner whose current blob is forbidden
-fails the projection or read closed instead of returning that text. Forgotten
-paths are not listed as deferred, blocked, or absent. Results include policy
-revision, digest, phase, and counts, not the forgotten paths or text.
-
-Turns on one service stay serialized, and cooperative current-version processes
-also share the root claim, so an import and a later integration do not publish a
-mix of old and new policy. Extension, kernel, installer, and profile code do not
-import this record. It does not call a provider or select installation.
-
-This owner is not ABI3. Source loading does not construct it. Profiles, kernel
-bindings, role descriptors, private memory roots, and `/mh-memory` commands do
-not call it. Live adoption remains unauthorized. The lifecycle source test is
-not installed or human acceptance.
-
-Phase G adds a disconnected shadow adapter in `lib/agent-memory/local/migration.ts`.
-It consumes one in-memory bundle assembled from `migration-export` pages plus the
-active file bytes those pages identify. It checks the shared revision and ledger
-digest, complete pages of at most 32 entries, portable unique paths, Core and index,
-exact content hashes, and file-count and byte totals that fit the current corpus
-(about 293 files and 3.8 MiB, inside the existing 1024-file and 8 MiB ceilings).
-Every file also carries a committed-read envelope: `revision`, `currentRevision`,
-`basis: "view-snapshot"` and `freshness: "current"`. The supplied text must hash
-to that committed hash and to the export row. A private draft, stale read, mixed
-revision, or altered text is refused. These envelopes and pages are caller-supplied
-assertions, not authenticated source capture. The adapter validates self-consistency
-only; it cannot observe a later source change. The caller must perform a final
-canonical revision/currentRevision check immediately before shadow open through
-the authorized source owner, refusing/recollecting on mismatch. This is not an
-atomic cross-owner lock, provenance attestation or consent grant. Complete section
-paging rejects gaps, overlaps, duplicates and extra empty terminal pages.
-Forgotten paths and sources are removed before seed, including when the export
-also listed them as active. Ambiguous, stale, or incomplete bundles fail closed.
-
-The adapter creates only a fresh shadow state root. It seeds the remaining
-committed files, installs the Phase F tombstone snapshot, and writes a
-coordinator-owned receipt with the source revision, ledger and export digests,
-config hash, file count, bytes, manifest hash, initial head, forgetting digest,
-reviewed IDs, and the exact rollback identity. The receipt does not contain file
-text or a private memory root. Before the receipt is written, the sorted path and
-Git blob manifest of the seed must match the prepared bundle exactly. Reopening
-the same complete bundle verifies that receipt, including the manifest, and returns
-it unchanged. A different bundle, a replaced repository, an equal-length content
-change, or a partial root that is not the recorded owner fails closed. An
-interrupted create can be resumed when the owner identity and manifest still match.
-Changing the root inode at the same path refuses open and rollback. Later forgetting
-policy evolution makes the old bundle's receipt verification refuse rather than
-resetting the policy or reseeding excluded bytes; version-1 receipts remain unchanged.
-Do not retrieve forgotten content merely to infer historical blob tombstones.
-Rollback waits on the migration turn and then holds the same sibling root claim
-used by service operations. It renames only a quiescent owned root after two
-checks: no queued, running, committed or repair-needed job, no pending publication,
-and no ownership, progress or worktree residue, including a repair index/lock.
-The claim remains held through quarantine rename and moved-inode verification,
-then releases its original sibling path. A competing current-version opener
-cannot reconcile the root mid-rollback. Integrated, noop, failed, repaired and
-abandoned jobs may remain only after residue is gone. Public abandonment retains
-evidence and publishes nothing; exact cleanup is separate. Existing service
-handles then fail. A dead or poisoned claim blocks rollback rather than being
-stolen. This is target quarantine only: not managed revision rollback, backup/restore,
-prior-route restoration or authority cutover. Those active migration workflows remain
-unavailable. The [R6 contract](letta-parity-r6.md) records prospective active
-preview/apply identity, consent and receipt requirements, not an executable live
-procedure.
-
-A separate `scripts/cli/memory-rehearsal.mjs` source operator now provides only a fixed-synthetic
-`preview → apply shadow → status → rollback/quarantine` journey using these owners.
-See the [exact command/target/receipt contract](letta-parity-r6.md#fixed-synthetic-rehearsal-operator).
-It requires a canonical explicit empty `shadow` child of a new dedicated disposable
-parent and `--fixture r6-basic-v1`; no source/content/private-root/provider inputs or
-profile fallback exist. Preview writes bounded sibling review metadata but leaves
-target contents empty. Apply and rollback require exact reviewed operation/expect
-identities inside the existing migration turn and root claim. A separate strict
-64-KiB/16-event digest-chained record persists intent and terminal evidence without
-changing migration.json v1. Terminal quarantine success and exact status/rollback
-replay require the canonical non-symlink moved directory, its recorded device/inode
-and matching migration owner/receipt identities and digests. Missing, replaced or
-linked quarantines return unknown/refused without adoption or mutation. Public
-results expose only an opaque `quarantineId`, not absolute paths. Exact retries
-are idempotent when identity still agrees; interrupted intent and
-post-rename-without-terminal evidence remain unknown. Retained claims block
-automatic takeover. This promises only process-restart durability at verified
-record boundaries, not whole-service power-loss atomicity, backup/restore or live
-cutover. It is not installed R6-I/O/H or human acceptance.
-
-Extension, kernel, installer, and profile code do not import this adapter. It
-does not call a provider, publish, or select installation.
-
-The existing Phase H work is a disconnected synthetic Palace HTML preview on this same
-coordinator. `palacePreview` builds one metadata snapshot inside the service
-turn, after that turn's recovery. The snapshot lists relative corpus paths,
-canonical `refs/heads/main`, unpublished detached job work, job lifecycle,
-visible conflict paths, synthetic publication, and read-only retry/resume
-guidance. It does not include file text, excerpts, prompts, frontmatter, diffs,
-reflection or trajectory text, job summaries, raw errors, ownership records,
-worktree paths, or the state root. Forgotten corpus paths and forgotten
-conflict paths stay omitted; a hidden conflict count may remain. Detached rows are unpublished `committed`, `repair-needed`, or `abandoned`
-worker commits, or a running worktree that is still present. Abandonment keeps
-the unpublished commit as historical evidence even after exact worktree cleanup.
-Integrated, noop, repaired, and failed jobs are not detached work, and detached
-work is not a Git branch or canonical Git commit history.
-`repair-needed` cannot be advanced by resume/retry. The synthetic coordinator's
-explicit repair/abandon methods are not controls in this read-only preview.
-Repaired/abandoned status, retained historical conflicts and reviewed publication
-IDs remain visible, with explicit unchanged-trajectory guidance. Each collection
-returns at most 32 entries. The serialized
-snapshot is at most 48 KiB, and counts say when a page is truncated.
-`palaceDocument` is a separate read for one relative path at the canonical
-commit resolved for that call. The HTTP document and read routes carry a
-canonical base64url token for that path, not the raw path. It returns bounded
-UTF-8 text for a regular file that is still visible, and it refuses a forgotten
-path, blob, or source. `palaceCorpusPage` returns the next metadata page for
-that same commit, at most 32 entries and 48 KiB, with the same forgetting
-filter and no file text. The snapshot stays metadata-only and at most 48 KiB.
-
-`pnpm memory:palace-preview` creates a fresh temporary synthetic service and
-serves that snapshot on `127.0.0.1` at an unguessable path. It does not accept
-a state path and does not read a private memory root. The HTTP surface is
-GET/HEAD only. The page, snapshot, document, corpus, and two fixed font routes are
-capability-scoped. Those font routes serve only the repository-vendored Manrope and
-Fira Code Latin variable WOFF2 files. Arbitrary external and user-controlled assets
-stay refused.
-The page has four read-only views: context, core memory, external memory,
-and history. Context renders one optional fixed session-context snapshot
-captured before startup. Omitted context is unavailable and is not corpus
-paging. Its stylesheet adapts the public Letta Code memory viewer
-template at commit `5dea67021b99810707ff753db35e4534f70ff1fd` (Apache-2.0);
-Mahiro changes branding, authority, data binding, security, and responsive
-behavior. See `THIRD_PARTY_NOTICES.md`. Committed files can be opened.
-History separates an explicitly unavailable Knowledge history section from bounded
-Lifecycle history and publication facts. Reload is a link. There are no mutation
-controls, but reads may reconcile/recover under the service owner. This synthetic
-preview does not own the installed command. The public `/mh-memory palace` façade
-uses the separate ABI2 metadata handoff described below.
-
-The [R7 disconnected invocation-view contract](letta-parity-r7.md) adds a separate
-strict envelope and service-only captured snapshot/first-parent knowledge-history/
-safe replacement-diff APIs. Real committed projection receipts carry explicit
-synthetic-local-projection provenance; context is fixture/caller-supplied/unavailable,
-not corpus-derived. Captured APIs refuse changed main or forgetting policy. Source
-exclusion uncertainty is unavailable, not guessed; active path/blob exclusions also
-withhold historical author/subject metadata because it lacks safe knowledge attribution.
-Working-tree state is unavailable.
-The HTML preview remains fixture/synthetic and per-request: it does not use this
-new envelope or expose history/diff routes. This is source/synthetic evidence only,
-not installed active-prompt capture or acceptance.
-Extension, kernel, installer, and profile code do not import this preview. It
-does not publish, select installation, or become live authority. The preview
-is labelled not live authority. Its provenance defaults to synthetic. A caller
-may pass `private-shadow` so the same page says it shows migrated real memory
-in a private shadow; that label does not read private state or change live
-authority. Live publication remains ABI2. Any wiring to the live coordinator
-requires separately approved integration scope; an accepted preview alone does
-not authorize it. The R0–R7 bounded source milestones and the
-[R8 source audit](letta-parity-r8.md) are historical records, not an active
-implementation or evidence ladder. Push, tag, release, profile/install mutation,
-live cutover and Phase I still require their own explicit action scope; source
-experimentation does not establish installed behavior or human product acceptance.
-
 ## Historical recall and quoted notes
 
 Continuity (C1) searches a separately accepted, screened archive on demand
@@ -2036,8 +1643,7 @@ forgetting status, history semantics, and current read authority via lightweight
 `mode: 'verify'` without rereading blob bodies. The
 association of invocation metadata, committed corpus and history remains
 non-atomic; no replay or exact provider consumption is claimed. Renderer receives
-only certified data, never roots, Git or file readers, and imports no synthetic
-`lib/agent-memory/local/**` code. The separate public handoff/diagnostic DTO
+only certified data, never roots, Git or file readers. The separate public handoff/diagnostic DTO
 remains bounded and may contain previews only; it is not the HTML export body.
 
 History remains the existing offset-zero 32-row scoped page with sanitized
@@ -2047,8 +1653,7 @@ while still exporting unaffected committed files; other denial or drift fails
 publication. Diffs remain bounded to 8 KiB each
 and 128 KiB total, with explicit truncation and forgetting protection. Raw Git
 headers, rename/copy detection and external diff/textconv helpers are omitted.
-The disconnected Phase H local synthetic HTTP preview is unaffected and does not
-own the public command. Letta reference review remains attributed to
+Letta reference review remains attributed to
 `dcd783d619a2ed82efa179d0418e5ccd831c5a77`; no brand assets are copied.
 
 ## R7-10 consolidated Palace command surface

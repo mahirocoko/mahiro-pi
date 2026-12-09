@@ -2,7 +2,7 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 import { createWebActivityPublisher, readWebActivityTarget } from '../lib/worker-activity-web.ts'
 import { startWorkerActivity } from '../lib/worker-activity.ts'
 
-/** Optional explicitly registered resource, separate from the guards-first9 manifest.
+/** Optional explicitly registered resource, separate from the guards-first10 manifest.
  * One profile target enables every TUI session automatically in both Herdr runtimes.
  */
 export default function mahiroWorkerActivity(pi: ExtensionAPI) {

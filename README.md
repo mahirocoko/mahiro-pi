@@ -58,13 +58,13 @@ profile selection, restriction failures and upgrades.
 | [UI and theme](docs/claude-ui.md) | Neko-Stack header, individual tool rows, historical edit diffs, submitted-content write previews and explicit appearance controls |
 | [Status and notifications](docs/status.md) | Compact statusline, cache-only usage inspector, Git/context/RTK status, streaming activity and completion voice |
 | [RTK](docs/rtk.md) | Off/on native Bash filtering under current PSS authority, explicit rewrite previews and a native dashboard for upstream usage estimates |
-| [Fast exploration and edits](docs/fast.md) | Opt-in workspace snapshot, bounded outline/slice/edit/check tools under PSS and secret guards and offline benchmark |
+| [Fast exploration and edits](docs/fast.md) | Workspace snapshot, bounded outline/slice/edit/check tools under PSS and secret guards and offline benchmark |
 | [Memory and recall](docs/agent-memory.md) | Private Markdown/Git knowledge, scoped drafts, bounded lexical retrieval and separately screened historical quotations |
 | [Letta memory roadmap](docs/letta-parity-roadmap.md) | Direct current-upstream implementation plan; historical scores and proof ladders are not work drivers |
 | [Guards and permissions](docs/guards.md) | One Root guard, public permission resolution, final-argument checks and filtered configuration helpers |
 | [Project skill-learning pilot](docs/skill-learning.md) | Opt-in verifier-gated project skills across repos and Git worktrees, with profile-wide defaults, turn signals, load telemetry, rollback and a read-only Palace view |
 | [Workflow tools](docs/workflows.md) | Readable tool cards, owner-delegating inspector and Goals |
-| [Utilities](docs/utilities.md) | Naturally chosen multi-step tracking, branch-local steps, editable staging, response copying, realignment and clock |
+| [Utilities](docs/utilities.md) | Naturally chosen multi-step tracking, branch-local steps, `/mh` control center, persistence advisory and `/mh-yolo` |
 | [Integrations](docs/integrations.md) | Optional parent-scoped Herdr worker counts and private Web receipts enabled by one-time profile setup |
 | [Identity assets](docs/identity-assets.md) | Human-selected black-cat mark, production mascot poses, fixed-size exports and usage boundaries |
 
@@ -76,14 +76,12 @@ profile selection, restriction failures and upgrades.
 /mh-ui settings          Preview appearance; runtime Apply or explicit Save
 /mh-ui theme follow      Follow Pi's theme
 /mh-rtk                  Open RTK usage dashboard; m opens mode controls
+/mh-fast status          Fast snapshot enablement, cached bytes and registered tools
 /mh-memory status        Memory readiness, automatic policy and authorized lifecycle
 /mh-memory help          Setup and draft/publication boundaries
 /mh-goal help            Goal controls
-/realign [focus]         Reorient around current rules and evidence
-/mh-copy-code            Copy a response or code block from this branch
 /mh-todos                Todos: session steps, dependencies and session-local settings
-/mh-queue                Editable staging, explicit handoff and receipt inspection
-/mh-queue capture off    Keep future busy interactive submissions native (default)
+/mh-yolo status          Profile-wide auto-approve status and session overrides
 ```
 
 Apply and theme commands are runtime-only. Appearance Save requires the exact
@@ -99,9 +97,7 @@ The native `/settings` → Quiet startup → `header` setting persists independe
   create/overwrite detection or an unauthorized before-image.
 - Workflow records, reported checks and worker counts are metadata, not execution
   proof, task-board acceptance or automatic Goal completion.
-- Session steps are not task-board acceptance. Editable staging does not edit
-  already-native pending rows; recorded handoff is not model completion. Capture
-  defaults off and unconfirmed attempts never auto-resend.
+- Session steps are not task-board acceptance.
 - Native direct OpenAI quota is intentionally omitted; native session usage
   remains available. No borrowed credentials or speculative quota calls.
 - Public source does not include private profiles, memory or runtime evidence.

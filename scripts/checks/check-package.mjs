@@ -56,6 +56,7 @@ assert.deepEqual(extensions.active, [
   './lib/guards/index.ts',
   './extensions/mahiro-status.ts',
   './extensions/mahiro-finish-voice.ts',
+  './extensions/mahiro-fast.ts',
   './extensions/mahiro-agent-memory.ts',
   './extensions/mahiro-continuity.ts',
   './extensions/mahiro-native-utilities.ts',

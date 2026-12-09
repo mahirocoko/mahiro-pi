@@ -58,8 +58,8 @@ dated source records, not current installation instructions.
 
 ## Protected contracts
 
-- Preserve the manifest's 9-entry order: the existing bootstrap (TypeScript,
-  for Pi's public loader), one Root guard, six features, then the rendering-only
+- Preserve the manifest's 10-entry order: the existing bootstrap (TypeScript,
+  for Pi's public loader), one Root guard, seven features, then the rendering-only
   UI adapter. Bootstrap activates `lib/kernel/` independently before optional
   Root enforcement. The optional theme never
   activates itself. See `docs/claude-ui.md` for runtime Apply versus explicit
@@ -112,71 +112,9 @@ dated source records, not current installation instructions.
   session branch: preserve leaf/binding/authority fences without returning names, paths,
   record bodies, corpus data or a cleanup handle. No diagnostic authorizes
   deletion/adoption/profile activation.
-  The approved experimental local Git/worktree service
-  under `lib/agent-memory/local/` is synthetic-only. One in-process coordinator
-  creates and reopens its own bare repository. It does not adopt an arbitrary
-  Git repository, synchronize a parent checkout, or claim resistance to another
-  same-user process editing its metadata. It is not ABI3, is not selected by
-  installation, and is not authorized to publish into a live profile, private
-  root, prompt, or Palace surface. Synthetic Phase C adds a harness-supplied
-  trajectory and a deterministic maintenance worker inside this same service.
-  The trajectory owner reads only the explicit entry array passed by its caller.
-  It does not read Pi sessions, private memory, transcripts, or live profiles.
-  `off`, `compaction`, and `step-count` are synthetic constructor config and do
-  not change installer defaults or live reflection policy. The worker may read
-  and edit files only through the confined worktree adapter. It has no shell,
-  Git, network, or credential handle. The coordinator remains the only publisher.
-  Entry text is untrusted evidence. Phase D adds an optional public-SDK model
-  maintenance adapter that a caller may pass as this callback. It launches one
-  isolated session per job and exposes only the confined workspace tools.
-  Extension, kernel, installer, and profile code do not import it. It is not an
-  installed model worker and it does not publish. Its trajectory prompt cap is
-  not the whole model context. Aggregate assistant, tool-call, argument, and
-  tool-result caps plus a cooperative session abort stay inside that callback.
-  Phase E adds a disconnected committed prompt projection and explicit
-  Memory(path) reads on that same service. Each call resolves `refs/heads/main`
-  once and reads only that commit. Compact Core, index, and persona text, plus
-  the named project's overview and conventions when requested, stay distinct
-  from deferred files. Extension, kernel, installer, and profile code do not
-  import it, and it does not publish or replace the live prompt.
-  Phase F adds coordinator-owned logical forgetting for that same service.
-  A versioned checksummed record under service state stores exact imported
-  path, blob, and source exclusions plus rollback metadata. Import can remove
-  matching paths from current `main` without rewriting history. Tombstones
-  filter worktree, workspace, publication, projection, and later seed inputs.
-  Required `Core.md` and `index.md` stay in the tree. A tombstoned blob of
-  either file is not shown.   Empty policy is created only during initial
-  setup. This is not secure Git-history erasure, not a private-root
-  migration, and not a live cutover.
-  Phase G adds a read-only canonical `migration-export` manage action for ABI1
-  and ABI2, plus a disconnected shadow adapter at `lib/agent-memory/local/migration.ts`.
-  The export pages committed ledger metadata, including each active file's
-  committed SHA-256 content hash, and returns no file text or root path.
-  The adapter seeds only a caller-supplied in-memory bundle into a fresh shadow
-  root and installs Phase F tombstones there. Rollback waits on the migration
-  turn, then the service turn, and renames only a quiescent root. Extension, kernel, installer, and profile code do not import it.
-  It does not publish, select installation, apply, reload, or switch live authority.
-  Phase H adds a disconnected synthetic Palace HTML preview for that same
-  service. The coordinator turn builds one metadata snapshot: relative corpus
-  paths, canonical main, unpublished detached work, lifecycle, visible conflict
-  paths, and read-only retry/resume guidance. Integrated and cleaned commits
-  are not detached work. Forgotten conflict paths are counts only. The snapshot
-  omits file text, reflection, summaries, raw errors, worktree paths, and the
-  state root. A separate bounded document read returns one selected committed
-  file from that same canonical commit. Document and read routes use a canonical
-  base64url path token. A bounded corpus page lists later committed paths for
-  that same commit, at most 32 entries. The snapshot itself stays at most 32
-  entries and 48 KiB.   The loopback page has four read-only views: context,
-  core memory, external memory, and history. Context renders one optional fixed
-  session-context snapshot captured before startup. Omitted context is
-  unavailable and is not corpus paging. It serves a fresh temporary
-  synthetic service, is not live authority and does not own the public Palace
-  command. Extension, kernel, installer, and profile code do not import it. It
-  does not publish, select installation, or switch live authority.
   The separate installed-path ABI2 committed-preview handoff is owned by
   `lib/agent-memory/palace-handoff.ts` and rendering-only `lib/palace-render/`.
-  It must not import `lib/agent-memory/local/**`, receive roots/Git/file readers,
-  or grow mutation routes. It renders bounded owner-certified structure, invocation
+  It must not receive roots/Git/file readers or grow mutation routes. It renders bounded owner-certified structure, invocation
   metadata and offset-zero history with sanitized subjects and in-scope changed-file
   counts supplied by the live ABI2 runtime, intersecting requested history scope
   with existing shared `allowedPath` authority (prefixes grant nothing).
@@ -212,7 +150,7 @@ dated source records, not current installation instructions.
   authority, privacy, security or transport contract actually conflicts, and keep that
   deviation narrow. Never copy Letta brand assets. Keep exact reference identity and
   necessary attribution in the owning parity guide or third-party notice.
-  Browser opening, profile activation/reload, replay registries, Phase I and human
+  Browser opening, profile activation/reload and human
   acceptance remain separate scopes.
 - `agents/` owns memory-reflector, managed-memory-writer and git-commit.
   Preserve their authored route/lock/tool contracts; only the canonical installed

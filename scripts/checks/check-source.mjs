@@ -14,15 +14,10 @@ const HEAVY_ISOLATED_ORDER = [
   'test/offline-draft-archive.test.ts',
   'test/agent-memory-reflection-runtime.test.ts',
   'test/agent-memory-tree-lifecycle.test.ts',
-  'test/agent-memory-local-invocation.test.ts',
-  'test/agent-memory-local-migration.test.ts',
   'test/episode-admission.test.ts',
   'test/agent-memory-compaction-sdk.test.ts',
   'test/agent-memory-policy.test.ts',
-  'test/agent-memory-local-git-process.test.ts',
-  'test/agent-memory-local-palace.test.ts',
   'test/agent-memory-retirement-sdk.test.ts',
-  'test/agent-memory-local-forgetting.test.ts',
 ]
 
 /**

@@ -1,17 +1,14 @@
 # Fast Exploration and Snapshot (`mahiro-fast`)
 
-`extensions/mahiro-fast.ts` is an **opt-in** Pi accelerator extension inspired by `agy-fast`.
-It stays outside the default 9-entry `package.json` `pi.extensions` manifest and loads only
-when explicitly enabled.
+`extensions/mahiro-fast.ts` is part of the default 10-entry `package.json` `pi.extensions`
+manifest (inspired by `agy-fast`), ordered before `mahiro-agent-memory.ts` so its immutable
+snapshot joins the base system prompt before managed memory sets `forceSystemPrompt`.
 
-## Opt-in usage
+## Default loading and permissions
 
-Run Pi directly with the extension flag or add `./extensions/mahiro-fast.ts` to your local
-Pi settings:
-
-```bash
-pi -e ./extensions/mahiro-fast.ts
-```
+The extension loads automatically through the package manifest in installed profiles
+(`pnpm install:profile`). Exact canonical `extensions/mahiro-fast.ts` entries left in
+`settings.json` from earlier releases are stripped during profile upgrades.
 
 Optional PSS rules in `extensions/pi-permission-system/config.json` can explicitly permit the
 fast tools under ordinary public PSS policy (note that `mh_fast_run_checks` additionally requires

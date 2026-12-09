@@ -17,12 +17,10 @@
 - [Status and notifications](status.md) — compact footer, `/mh-usage`, activity,
   supported cached quota boundaries and completion voice.
 - [RTK](rtk.md) — off/on native execution, usage dashboard, explicit previews and permission boundaries.
-- [Fast exploration and edits](fast.md) — opt-in immutable `SessionStart` workspace snapshot, bounded `mh_fast_outline`, `mh_fast_slices`, `mh_fast_apply_edits` and `mh_fast_run_checks` tools under PSS/secret guards and offline JSONL benchmark.
+- [Fast exploration and edits](fast.md) — immutable `SessionStart` workspace snapshot, bounded `mh_fast_outline`, `mh_fast_slices`, `mh_fast_apply_edits` and `mh_fast_run_checks` tools under PSS/secret guards and offline JSONL benchmark.
 - [Memory and historical recall](agent-memory.md) — live ABI1/ABI2 maintained knowledge, discovery,
   editable starter, ordinary engine, readiness/policy limits, scoped writing,
-  conflict recovery, bounded ABI2 metadata diagnostics/HTML handoff and separate quotation controls. The
-  [experimental local Git/worktree service](agent-memory.md#experimental-local-gitworktree-service)
-  is synthetic-only and is not the installed engine.
+  conflict recovery, bounded ABI2 metadata diagnostics/HTML handoff and separate quotation controls.
 - [Letta maintained-memory roadmap](letta-parity-roadmap.md) — current direct-upstream
   direction: follow the latest Letta Code owner, keep only necessary Mahiro security/
   authority adaptations and use the smallest relevant regression. The R0–R8 pages are
@@ -35,8 +33,7 @@
 - [Orchestrator trial](orchestrator.md) — optional per-session toggle and one guarded background writer.
 - [Workflow tools](workflows.md) — [on-demand `/mh` inspector](workflows.md#on-demand-workflow-inspector),
   readable tool cards and [Goals](workflows.md#goals).
-- [Utilities](utilities.md) — natural multi-step tracking and [session steps](utilities.md#session-steps),
-  [editable staging](utilities.md#editable-staging-queue), guidance, copy and clock.
+- [Utilities](utilities.md) — persistence advisory, [session steps](utilities.md#session-steps) (`/mh-todos`), `/mh` control center and `/mh-yolo`.
 - [Herdr integrations](integrations.md) — optional worker counts and private Web observation.
 - [Identity assets](identity-assets.md) — selected black-cat character mark, production poses,
   export manifest, usage constraints and legal boundary.

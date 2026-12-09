@@ -57,16 +57,7 @@ For behavior changes, select exact relevant test files, for example:
 node --import ./test/public-dependency-loader.mjs --test --test-concurrency=1 test/candidate-isolation.test.ts
 ```
 
-For the disconnected [R7 invocation-view/history slice](letta-parity-r7.md), run the
-focused source fixtures (not an installed/provider/browser acceptance probe):
-
-```sh
-node --import ./test/public-dependency-loader.mjs --test --test-concurrency=1 test/agent-memory-local-invocation.test.ts test/agent-memory-local-palace.test.ts test/agent-memory-local-projection.test.ts test/agent-memory-local-forgetting.test.ts
-```
-
-The disconnected HTML remains per-request fixture/private-shadow with separate
-lifecycle/document owners. The later ABI2 metadata handoff has its own focused
-source fixtures and does not import that service:
+For the ABI2 Palace metadata handoff, run the focused source fixtures:
 
 ```sh
 node --import ./test/public-dependency-loader.mjs --test --test-concurrency=1 test/agent-memory-engine.test.ts test/agent-memory-palace-handoff.test.ts test/agent-memory-tree-lifecycle.test.ts test/agent-memory-runtime.test.ts
@@ -148,7 +139,7 @@ node --import ./test/public-dependency-loader.mjs --test --test-concurrency=1 te
 ```
 
 The session-work native fixture runs genuine public SDK/Faux factories across
-reload/fork/resume/new, native input and correlated custom-message journaling.
+reload/fork/resume/new and native input.
 Its public UI selectors/editor keys and terminal object are scripted, not a
 live CLI/TTY. The focused panel, adoption, native and integration tests independently
 assert completed → active → pending ordering, initial selection, sole-command
@@ -157,9 +148,8 @@ explicit public-host geometry smoke also renders
 TaskPanel at 40/60/80/120/160
 columns and tiny widths with Thai/CJK/ZWJ labels, overflow and empty states.
 Geometry checks establish column bounds, not human rendered acceptance.
-Model tests cover bounds, dependency cleanup, missing/delayed and
-duplicate receipt correlation. A fresh reviewer and native TUI checks must still
-assess composer/attachments, native queue coexistence and rendered narrow layouts.
+Model tests cover bounds and dependency cleanup. A fresh reviewer and native TUI checks must still
+assess rendered narrow layouts.
 No provider inference or execution/RPC package interoperability is established.
 
 For a quick check while changing Memory publication or recovery, run `pnpm test:memory-recovery`.
@@ -170,44 +160,6 @@ It covers interrupted publishers, retained locks and selected proposal integrati
 node --import ./test/public-dependency-loader.mjs --test --test-concurrency=1 test/agent-memory*.test.ts
 ```
 
-`test/agent-memory-local-lifecycle.test.ts` is the synthetic local Git/worktree
-lifecycle check. It is included by the glob above and can be run alone:
-
-```sh
-node --import ./test/public-dependency-loader.mjs --test --test-concurrency=1 test/agent-memory-local-lifecycle.test.ts
-```
-
-`test/agent-memory-local-trajectory.test.ts` is the synthetic trajectory and
-deterministic maintenance-worker check:
-
-```sh
-node --import ./test/public-dependency-loader.mjs --test --test-concurrency=1 test/agent-memory-local-trajectory.test.ts
-```
-
-`test/agent-memory-local-model-worker.test.ts` is the optional public-SDK model
-maintenance adapter check. It uses Faux transport. It does not select
-installation or import the adapter from the extension, kernel, or profile:
-
-```sh
-node --import ./test/public-dependency-loader.mjs --test --test-concurrency=1 test/agent-memory-local-model-worker.test.ts
-```
-
-`test/agent-memory-local-projection.test.ts` is the disconnected committed
-projection and explicit `Memory(path)` read check. It does not select
-installation or read a live private root:
-
-```sh
-node --import ./test/public-dependency-loader.mjs --test --test-concurrency=1 test/agent-memory-local-projection.test.ts
-```
-
-`test/agent-memory-local-forgetting.test.ts` is the synthetic logical
-forgetting check. It imports an in-memory tombstone snapshot and does not
-read a live private root:
-
-```sh
-node --import ./test/public-dependency-loader.mjs --test --test-concurrency=1 test/agent-memory-local-forgetting.test.ts
-```
-
 `test/agent-memory-migration-export.test.ts` pages the read-only canonical
 `migration-export` action through ABI1 and ABI2. It does not read a live private
 root or apply a migration:
@@ -216,33 +168,11 @@ root or apply a migration:
 node --import ./test/public-dependency-loader.mjs --test --test-concurrency=1 test/agent-memory-migration-export.test.ts
 ```
 
-`test/agent-memory-local-migration.test.ts` is the disconnected shadow adapter.
-It seeds an in-memory bundle into a fresh state root and does not select
-installation or read a live private root:
-
-```sh
-node --import ./test/public-dependency-loader.mjs --test --test-concurrency=1 test/agent-memory-local-migration.test.ts
-```
-
-`test/agent-memory-local-palace.test.ts` is the disconnected synthetic Palace
-preview. It checks the metadata snapshot, bounded document read, corpus paging,
-loopback page,
-and `pnpm memory:palace-preview`. It does not read a live private root or own the
-installed `/mh-memory palace` façade:
-
-```sh
-node --import ./test/public-dependency-loader.mjs --test --test-concurrency=1 test/agent-memory-local-palace.test.ts
-```
-
 The installed command surface is intentionally smaller: `/mh-memory palace`
 exports the persistent private ABI2 HTML snapshot, `palace close` cancels a pending
 export without deleting files and `palace json` returns the bounded structural diagnostic. Earlier context/history/HTML command
 names remain hidden compatibility aliases and are covered by runtime/lifecycle
 fixtures rather than advertised as product commands.
-
-Those files do not select an installed engine, bind the kernel, or change
-profile records. They exercise one in-process coordinator and a service-owned
-bare repository. Live maintained memory remains ABI1/ABI2.
 
 Standard explicit installation selects ordinary memory ABI2 through private
 per-profile selection metadata; an absent record retains ABI1 compatibility and

@@ -12,8 +12,8 @@ grants or replace native subagent ownership.
 The first existing manifest entry is now `lib/guards/bootstrap.ts`: TypeScript
 keeps kernel and public-owner imports inside Pi's supported extension loader,
 not Node's native `.mjs` strip-types path. It activates `lib/kernel/index.ts`
-before Root. The manifest still has nine entries in the same logical order:
-bootstrap, Root, six features, then the rendering-only UI adapter. No extra entry
+before Root. The manifest still has ten entries in the same logical order:
+bootstrap, Root, seven features, then the rendering-only UI adapter. No extra entry
 or automatically activated theme is added.
 
 `lib/kernel/registry.mjs` owns the one process-wide service registry shared by

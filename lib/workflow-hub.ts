@@ -23,7 +23,7 @@ type Surfaces = WeakMap<ExtensionContext['sessionManager'], Map<string, Entry>>
 const globals = globalThis as typeof globalThis & { [ownersKey]?: Surfaces }
 const owners = (globals[ownersKey] ??= new WeakMap())
 
-const HUB_ORDER = ['mh-memory', 'tasks', 'queue', 'mh-rtk', 'usage', 'mh-skills', 'appearance'] as const
+const HUB_ORDER = ['mh-memory', 'tasks', 'mh-rtk', 'usage', 'mh-skills', 'appearance'] as const
 const WORKFLOW_GROUP_LABEL = 'Workflows ▸'
 
 const DEFAULT_SURFACE_META: Record<string, { menuLabel: string; description: string }> = {
@@ -34,10 +34,6 @@ const DEFAULT_SURFACE_META: Record<string, { menuLabel: string; description: str
   tasks: {
     menuLabel: 'Todos  open',
     description: 'Branch-local session steps, dependencies and retention controls · /mh-todos',
-  },
-  queue: {
-    menuLabel: 'Queue / staging  open',
-    description: 'Staged follow-up messages and steer/follow-up queue controls · /mh-queue',
   },
   'mh-rtk': {
     menuLabel: 'RTK  open',

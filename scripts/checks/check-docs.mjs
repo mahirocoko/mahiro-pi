@@ -112,6 +112,7 @@ const owners = {
   './lib/guards/index.ts': 'docs/guards.md',
   './extensions/mahiro-status.ts': 'docs/status.md',
   './extensions/mahiro-finish-voice.ts': 'docs/status.md#completion-voice',
+  './extensions/mahiro-fast.ts': 'docs/fast.md',
   './extensions/mahiro-agent-memory.ts': 'docs/agent-memory.md',
   './extensions/mahiro-continuity.ts': 'docs/agent-memory.md#historical-recall-and-quoted-notes',
   './extensions/mahiro-native-utilities.ts': 'docs/utilities.md',
@@ -158,7 +159,6 @@ const contracts = [
   ['docs/claude-ui.md', /runtime-only/, 'Apply is not Save'],
   ['docs/claude-ui.md', /create\/overwrite unknown/, 'no write before-image'],
   ['docs/agent-memory.md', /not secure Git\/history erasure/, 'logical forgetting'],
-  ['docs/agent-memory.md', /not live authority/, 'synthetic palace is not live authority'],
   [
     'docs/agent-memory.md',
     /\/mh-memory palace` exports the persistent private HTML snapshot/,

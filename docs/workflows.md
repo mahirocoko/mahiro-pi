@@ -12,8 +12,7 @@ invocations, evidence ingestion or permissions.
 | --- | --- | --- |
 | Goals | `/mh-goal`, `mh_get_goal`, `mh_create_goal`, `mh_update_goal`, `mh_clear_goal` | Explicit mission, criteria, evidence and blockers |
 
-For lightweight branch-local steps and editable pre-handoff staging, use
-[`/mh-todos` and `/mh-queue`](utilities.md#session-steps) in native utilities.
+For lightweight branch-local steps, use [`/mh-todos`](utilities.md#session-steps) in native utilities.
 Those records use native session branch journals, not the canonical profile
 workflow store below. They do not execute workers or replace task-board/human
 acceptance. The shared storage/primary-session rules in this guide apply to
@@ -22,10 +21,10 @@ Goals, not those session-local utilities.
 ## On-demand workflow inspector
 
 `/mh` opens a bounded control-center picker in the primary interactive TUI session, or prints a compact multi-surface digest notice (and `/mh <name>` per-surface summaries) in interactive RPC clients such as T3 Code (`hasUI`). Session
-steps, staging, usage, appearance, RTK, maintained memory and Goal entries delegate their existing
+steps, usage, appearance, RTK, maintained memory and Goal entries delegate their existing
 owner handlers and interactive submenus (with `← Back` navigation and scope labels). Goal, RTK and maintained-memory
 entries use the **same existing feature command owner** for status and owner-authorized controls;
-steps/staging open their existing picker and appearance opens its existing settings. The feature owner still
+steps open their existing picker and appearance opens its existing settings. The feature owner still
 performs its own authorization/read path; the hub does not read state files,
 execute tools, send slash strings to the model or maintain a second database.
 Missing entries mean unavailable navigation, not empty or completed workflows.

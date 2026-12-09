@@ -90,7 +90,7 @@ function notifyUser(
   message: string,
   level: 'info' | 'warning' | 'error' = 'info',
 ): void {
-  if (ctx.hasUI && ctx.ui?.notify) {
+  if (typeof ctx.ui?.notify === 'function') {
     ctx.ui.notify(message, level)
   }
 }
@@ -297,7 +297,7 @@ function parseFastRpcCommand(text: string): string | null {
 }
 
 /**
- * Registers the opt-in `mahiro-fast` Pi extension:
+ * Registers the `mahiro-fast` Pi extension:
  * - SessionStart compact workspace snapshot (immutable across turns for prompt-cache friendliness)
  * - `mh_fast_outline`, `mh_fast_slices`, `mh_fast_apply_edits`, and `mh_fast_run_checks` gated by PSS + secret-path guards
  * - `/mh-fast` runtime toggle, status, refresh, and snapshot inspection command
