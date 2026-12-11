@@ -693,10 +693,11 @@ test('owned upgrade preserves exact canonical opt-in extensions and strips promo
     const optIns = [
       join(product, 'extensions/mahiro-worker-activity.ts'),
       join(product, 'extensions/mahiro-orchestrator.ts'),
+      join(product, 'extensions/mahiro-loop.ts'),
     ]
     const promotedFast = join(product, 'extensions/mahiro-fast.ts')
     const configured = [join(product, 'lib/guards/bootstrap.ts'), ...optIns]
-    put(settings, { packages: [product], extensions: [...configured, promotedFast, optIns[1]] })
+    put(settings, { packages: [product], extensions: [...configured, promotedFast, optIns[1], optIns[2]] })
     const plan: BootstrapPlan = inspectBootstrap(r)
     assert.deepEqual(JSON.parse(plan.changes.find((c) => c.path === settings)!.next).extensions, configured)
     applyBootstrap(plan, plan.digest)
@@ -721,6 +722,7 @@ test('owned upgrade preserves exact canonical opt-in extensions and strips promo
         relative(r.agentDir, entryPath),
       ]),
       join(alias, 'extensions/mahiro-fast.ts'),
+      join(alias, 'extensions/mahiro-loop.ts'),
       join(product, 'extensions/mahiro-agent-memory.ts'),
     ]) {
       put(settings, { packages: [product], extensions: [entry] })

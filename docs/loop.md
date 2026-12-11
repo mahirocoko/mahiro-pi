@@ -15,6 +15,11 @@ in a primary Pi session with the Mahiro package and its Pi Permission System
 pi -e ./extensions/mahiro-loop.ts
 ```
 
+If you explicitly add the exact canonical path to `extensions/mahiro-loop.ts`
+under `extensions` in your profile `settings.json`, `pnpm install:profile`
+preserves that entry on upgrade without auto-enabling it (see
+[Profile installation contract](bootstrap.md#what-is-preserved)).
+
 Use a disposable profile for a first trial. The extension does not change the
 profile, model, permission policy, or working directory. It cannot arm in a
 child session. The existing [fast checks](fast.md) runner executes direct commands

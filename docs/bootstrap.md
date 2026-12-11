@@ -14,7 +14,7 @@ three package roles, ordinary ABI2 memory selection, narrow feature-data authori
 and an absent-state RTK `off` default. The manifest is guards-first10:
 bootstrap, one Root guard,
 seven features and the rendering-only UI adapter. Optional additive extensions
-(`mahiro-worker-activity`, `mahiro-orchestrator`) remain
+(`mahiro-worker-activity`, `mahiro-orchestrator`, `mahiro-loop`) remain
 outside that default graph. No theme is automatically selected.
 
 Dependencies must already be installed. Permission/subagent package registrations
@@ -336,8 +336,9 @@ restrictions remain intact and are reported by surface name.
 Unrelated settings/package entries, explicit RTK `off`, subagent configuration,
 personal roles, existing Core/config/ledger/data and existing automatic-memory
 policy are preserved. Exact canonical `settings.json` `extensions` entries for
-the repository's two additive opt-in extensions
-(`extensions/mahiro-worker-activity.ts`, `extensions/mahiro-orchestrator.ts`)
+the repository's three additive opt-in extensions
+(`extensions/mahiro-worker-activity.ts`, `extensions/mahiro-orchestrator.ts`,
+`extensions/mahiro-loop.ts`)
 are preserved when already configured (never added or enabled by the installer),
 while exact canonical `extensions/mahiro-fast.ts` is removed from `extensions`
 on upgrade because it now ships in the default manifest. Filters, aliases,

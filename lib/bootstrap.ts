@@ -961,6 +961,7 @@ export const inspectBootstrap = (
       currentBootstrap,
       join(product, 'extensions/mahiro-worker-activity.ts'),
       join(product, 'extensions/mahiro-orchestrator.ts'),
+      join(product, 'extensions/mahiro-loop.ts'),
     ]
     const normalizedExtensions: string[] = []
     for (const raw of explicitExtensions) {
