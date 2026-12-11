@@ -250,7 +250,14 @@ export interface Operations {
         }
   }
   conflicts: {
-    input: { project: string; target?: string; path?: string; offset?: number; limit?: number }
+    input: {
+      project: string
+      expectedConfigHash?: string
+      target?: string
+      path?: string
+      offset?: number
+      limit?: number
+    }
     output: Record<string, unknown>
   }
   stageProposal: {
@@ -264,7 +271,10 @@ export interface Operations {
     }
     output: { view: string; base: string } | { alreadyCurrent: true; revision: string }
   }
-  discard: { input: { project: string; target: string; revision: string }; output: { discarded: string } }
+  discard: {
+    input: { project: string; target: string; revision: string; expectedConfigHash?: string }
+    output: { discarded: string }
+  }
   cancel: { input: { view: string; stagedFrom?: string }; output: { cancelled: true } }
   create: {
     input: { project: string; shared?: boolean; ttlMs?: number; retainIfBlocked?: true }
@@ -404,9 +414,9 @@ export function validateInput(method: Method, input: unknown) {
     episodeCredit: ['project', 'session'],
     observe: ['episode'],
     manage: ['action', 'project', 'revision', 'paths', 'sources', 'target', 'section', 'offset', 'limit'],
-    conflicts: ['project', 'target', 'path', 'offset', 'limit'],
+    conflicts: ['project', 'expectedConfigHash', 'target', 'path', 'offset', 'limit'],
     stageProposal: ['project', 'target', 'path', 'revision', 'proposalHash', 'configHash'],
-    discard: ['project', 'target', 'revision'],
+    discard: ['project', 'target', 'revision', 'expectedConfigHash'],
     cancel: ['view', 'stagedFrom'],
     create: ['project', 'shared', 'ttlMs', 'retainIfBlocked'],
     read: ['view', 'selection'],
@@ -591,6 +601,12 @@ export function validateInput(method: Method, input: unknown) {
   if (['manage', 'conflicts', 'discard'].includes(method)) {
     if (typeof input.project !== 'string' || !idPattern.test(input.project))
       throw Error('Invalid management scope')
+    if (
+      (method === 'conflicts' || method === 'discard') &&
+      input.expectedConfigHash !== undefined &&
+      (typeof input.expectedConfigHash !== 'string' || !/^[a-f0-9]{64}$/.test(input.expectedConfigHash))
+    )
+      throw Error('Invalid conflict configuration binding')
     if (
       method !== 'conflicts' &&
       !(

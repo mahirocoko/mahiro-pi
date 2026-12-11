@@ -1267,8 +1267,23 @@ export function validateReply(method: Method, inputValue: unknown, value: unknow
         return
       }
       if (input.path === undefined) {
-        const v = shape(value, ['id', 'files'])
+        const v = shape(value, ['id', 'files', 'changes', 'hiddenChanges', 'revision'], ['id', 'files'])
         ensure(v.id === input.target && paths(v.files))
+        if (Object.keys(v).length === 2) return // Legacy view has no certified change metadata.
+        ensure(
+          revision(v.revision) &&
+            integer(v.hiddenChanges, limits.changes - 1) &&
+            Array.isArray(v.changes) &&
+            v.changes.length + (v.hiddenChanges as number) < limits.changes,
+        )
+        const changed = v.changes.map((entry) => {
+          const e = shape(entry, ['path', 'reason'])
+          ensure(
+            ['already-current', 'no-current-overlap', 'committed-file-changed'].includes(e.reason as string),
+          )
+          return e.path
+        })
+        ensure(paths(changed, limits.changes - 1))
         return
       }
       const v = shape(
@@ -1278,6 +1293,7 @@ export function validateReply(method: Method, inputValue: unknown, value: unknow
           'path',
           'removed',
           'suppressedByForgetting',
+          'bodyUnavailable',
           'text',
           'offset',
           'totalCharacters',
@@ -1290,8 +1306,14 @@ export function validateReply(method: Method, inputValue: unknown, value: unknow
         ['id', 'path'],
       )
       ensure(v.id === input.target && v.path === input.path)
-      if (v.removed === true || v.suppressedByForgetting === true) {
-        ensure(Object.keys(v).length === 3)
+      if (v.removed === true || v.suppressedByForgetting === true || Object.hasOwn(v, 'bodyUnavailable')) {
+        ensure(
+          Object.keys(v).length === 3 &&
+            (v.removed === true ||
+              v.suppressedByForgetting === true ||
+              v.bodyUnavailable === 'missing' ||
+              v.bodyUnavailable === 'unverified'),
+        )
         return
       }
       ensure(

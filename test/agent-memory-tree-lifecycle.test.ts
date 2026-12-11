@@ -216,6 +216,47 @@ function fixture(
   }
 }
 
+test('memory conflicts command lists a retained worker proposal and explains the affected file without publishing', async () => {
+  const f = fixture(true)
+  const worker = new MemoryEngineController(f.root)
+  try {
+    await f.emit('session_start')
+    const context = { current: () => true }
+    const { view } = await worker.request('create', { project: 'synthetic' }, context)
+    await worker.request(
+      'edit',
+      { view, path: 'Core.md', text: 'Synthetic proposal body', mode: 'append' },
+      context,
+    )
+    const winner = f.store.createView('synthetic')
+    f.store.edit(winner, 'Core.md', digest(winner.files['Core.md'].text), '# Core\nCommitted winner\n', [])
+    f.store.integrate(winner)
+    await worker.request('ready', { view }, context)
+    assert.ok('conflict' in (await worker.request('prepare', { view, reviewed: [] }, context)))
+    const head = f.store.snapshot().revision
+    const { handler } = f.commands.get('mh-memory')
+    await handler('conflicts', f.ctx)
+    assert.match(f.notifications.at(-1)!, new RegExp(view))
+    await handler(`conflicts ${view}`, f.ctx)
+    assert.match(f.notifications.at(-1)!, /Core\.md — committed content or source links changed/)
+    assert.doesNotMatch(f.notifications.at(-1)!, /Synthetic proposal body/)
+    const rpc = { ...f.ctx, mode: 'rpc' as const }
+    for (const [text, expected] of [
+      ['/mh-memory conflicts', new RegExp(view)],
+      [`/mh-memory conflicts ${view}`, /Core\.md — committed content or source links changed/],
+    ] as const) {
+      const results = await f.emit('input', { text, source: 'rpc' }, rpc)
+      assert.ok(results.some((result) => result?.action === 'handled'))
+      assert.match(f.notifications.at(-1)!, expected)
+    }
+    assert.equal(f.store.snapshot().revision, head)
+    assert.equal((await worker.request('conflicts', { project: 'synthetic' }, context)).total, 1)
+  } finally {
+    await worker.close()
+    await f.close()
+  }
+})
+
 test('explicit retained proposal integration waits for exact reconciliation and publishes one selected T3 note', async () => {
   const f = fixture()
   const old = new MemoryEngineController(f.root)

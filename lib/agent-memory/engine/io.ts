@@ -44,13 +44,25 @@ export async function privateDirectory(path: string, create = false) {
   const s = await lstat(path)
   if (!s.isDirectory() || s.mode & 0o077) throw Error('Private directory required')
 }
-export async function readPrivate(path: string, max: number) {
+export async function readPrivate(path: string, max: number, exactSize = false) {
   await safePath(path)
-  const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+  const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const s = await fd.stat()
     if (!s.isFile() || s.nlink !== 1 || s.mode & 0o077 || s.size > max)
       throw Error('Private file unavailable')
+    if (exactSize) {
+      if (s.size !== max) throw Error('Private file size changed')
+      const data = Buffer.alloc(max + 1)
+      let used = 0
+      while (used < data.length) {
+        const { bytesRead } = await fd.read(data, used, data.length - used, used)
+        if (!bytesRead) break
+        used += bytesRead
+      }
+      if (used !== max) throw Error('Private file size changed')
+      return data.subarray(0, used)
+    }
     const data = await fd.readFile()
     if (data.length > max) throw Error('Private file bound exceeded')
     return data

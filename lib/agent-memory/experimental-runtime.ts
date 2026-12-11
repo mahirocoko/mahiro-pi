@@ -143,6 +143,7 @@ const viewerReadActions = new Set([
   'doctor',
   'palace',
   'migration-export',
+  'conflicts',
   'offline-inspect',
   'offline-reset-inspect',
   'offline-episode-inspect',
@@ -1004,8 +1005,12 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
               }
               attempt.finish('integration-unavailable')
               if (token === epoch && job === own) {
-                lastError = 'worker-integration-unavailable'
-                notifyFailure(ctx, failureKind)
+                lastError = failureKind === 'worker-conflict' ? failureKind : 'worker-integration-unavailable'
+                notifyFailure(
+                  ctx,
+                  failureKind,
+                  failureKind === 'worker-conflict' && writerProject === f.project ? value.view : undefined,
+                )
               }
               // The cancelled job cannot clean up. Reauthorize the original primary binding.
               // A joined pre-staging claim and a never-published prepare are distinct proofs.
@@ -1447,7 +1452,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         name === 'agent_memory_read' || requestedRead ? 'read' : 'write',
         signal,
         explicitInitProjectId,
-        !integrateProposal, // Recovery must not change the configuration it certifies.
+        !integrateProposal && actionOf(args) !== 'conflicts' && actionOf(args) !== 'discard', // Recovery must not register a project.
       )
     } catch (error) {
       fallbackCancelWorkerDraft?.()
@@ -1933,6 +1938,7 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
       if (args.action === 'conflicts')
         return await f.request('conflicts', {
           project: f.project,
+          expectedConfigHash: f.configHash,
           target: args.target as string | undefined,
           path: args.path as string | undefined,
           offset: args.offset as number | undefined,
@@ -1996,13 +2002,17 @@ export function createExperimentalMemoryRuntime(pi: ExtensionAPI, config: Experi
         await awaitIntegrating(signal)
         assertCurrent(f.context)
       }
-      job?.cancel()
-      if (args.action === 'discard' && typeof args.target === 'string')
+      if (args.action === 'discard') {
+        if (typeof args.target !== 'string')
+          throw memoryFailure('invalid-arguments', 'Discard requires a retained proposal ID')
         return await f.request('discard', {
           project: f.project,
           target: args.target,
           revision: args.revision,
+          expectedConfigHash: f.configHash,
         })
+      }
+      job?.cancel()
       if (args.action === 'forget' || args.action === 'rollback') {
         const prepared = await f.request('manage', {
           action: args.action,

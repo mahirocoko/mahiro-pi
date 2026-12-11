@@ -30,6 +30,8 @@ export type MemoryFailureStage =
   | 'certify-blobs'
   | 'status-journal'
   | 'status-policy'
+  | 'retained-base'
+  | 'retained-body'
 export interface MemoryFailureCode {
   reason: MemoryReason
   readInvalidation?: 'forgetting' | 'revision'
@@ -115,7 +117,12 @@ export function publicMemoryError(error: unknown, read = false): Error {
       'a background memory writer is already active; wait for it to finish or run /mh-memory cleanup',
     'writer-route':
       'configured managed-memory-writer model or thinking route is unavailable; check current model, provider availability, or writer route',
-    unknown: 'valid arguments, scope, CAS, separate permission and healthy native binding required',
+    unknown:
+      code.failureStage === 'retained-base'
+        ? 'the draft base does not match its recorded Git revision; proposal preserved'
+        : code.failureStage === 'retained-body'
+          ? 'could not verify the retained file contents; proposal preserved'
+          : 'valid arguments, scope, CAS, separate permission and healthy native binding required',
   }
   return new Error(`Managed memory unavailable: ${text[code.reason]} (reason: ${code.reason})${suffix}`)
 }
@@ -168,6 +175,8 @@ export function decodeMemoryFailure(value: unknown): Error {
         'certify-blobs',
         'status-journal',
         'status-policy',
+        'retained-base',
+        'retained-body',
       ].includes(failureStage as string)) ||
     (readInvalidation !== undefined &&
       !(

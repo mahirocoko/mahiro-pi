@@ -29,6 +29,51 @@ function clean(value: unknown, maxLen = 160): string {
   return `${normalized.slice(0, Math.max(0, maxLen - 1))}…`
 }
 
+export function formatMemoryConflicts(result: Record<string, unknown>): string {
+  if (Array.isArray(result.conflicts) || result.total === 0) {
+    const conflicts: unknown[] = Array.isArray(result.conflicts) ? result.conflicts : []
+    if (!conflicts.length) return 'No retained memory conflicts in this project.'
+    const omitted = typeof result.total === 'number' ? result.total - conflicts.length : 0
+    return [
+      'Retained memory proposals (not committed):',
+      ...conflicts.map((entry) => `  ${clean(record(entry)?.id, 36)}`),
+      ...(omitted > 0 ? [`  ${omitted} more not shown`] : []),
+      'Run /mh-memory conflicts <id> for the affected files and their current merge status.',
+    ].join('\n')
+  }
+  const heading = `Retained memory proposal ${clean(result.id, 36)} (not committed)`
+  if (!Array.isArray(result.changes)) {
+    const files: unknown[] = Array.isArray(result.files) ? result.files : []
+    return [
+      heading,
+      'This legacy proposal does not report the exact conflict.',
+      ...files.slice(0, 12).map((path) => `  ${clean(path, 240)}`),
+    ].join('\n')
+  }
+  const changes: unknown[] = result.changes
+  const reasons: Record<string, string> = {
+    'committed-file-changed': 'committed content or source links changed since the draft started',
+    'no-current-overlap': 'no overlap with current memory',
+    'already-current': 'already matches current memory',
+  }
+  return [
+    heading,
+    ...changes.slice(0, 12).map((entry) => {
+      const change = record(entry)
+      const reason =
+        typeof change?.reason === 'string' && Object.hasOwn(reasons, change.reason)
+          ? reasons[change.reason]
+          : 'reason unavailable'
+      return `  ${clean(change?.path, 240)} — ${reason}`
+    }),
+    ...(changes.length > 12 ? [`  ${changes.length - 12} more in agent_memory_manage conflicts`] : []),
+    ...(typeof result.hiddenChanges === 'number' && result.hiddenChanges > 0
+      ? [`  ${result.hiddenChanges} change(s) hidden by forgetting`]
+      : []),
+    'Review proposed text against current memory before reapplying. Nothing was merged or discarded.',
+  ].join('\n')
+}
+
 function shortHash(value: unknown): string {
   const text = clean(value, 64)
   return /^[0-9a-f]{12,}$/i.test(text) ? text.slice(0, 8) : clean(text, 32)

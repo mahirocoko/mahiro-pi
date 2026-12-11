@@ -1,3 +1,5 @@
+import { uuidPattern } from './engine/schema.ts'
+
 export type MemoryFailureKind =
   | 'projection-unavailable'
   | 'worker-conflict'
@@ -12,7 +14,7 @@ const failureMessages: Record<MemoryFailureKind, string> = {
   'projection-unavailable':
     'Managed memory projection unavailable; check /mh-memory status before relying on stale memory context.',
   'worker-conflict':
-    'Background memory reflection hit a conflict; proposal retained. Run /mh-memory status to review.',
+    'Background memory reflection could not merge its changes; proposal retained. Run /mh-memory conflicts from the proposal’s project to see the affected files and why they conflict.',
   'worker-deadline':
     'Background memory reflection timed out before completion; unreviewed episodes remain queued. Run /mh-memory status to inspect.',
   'worker-integration-unavailable':
@@ -28,12 +30,14 @@ const failureMessages: Record<MemoryFailureKind, string> = {
 }
 
 /** Fixed, privacy-safe warning text for persistent background memory failures. */
-export function formatMemoryFailureNotice(kind: MemoryFailureKind): string {
+export function formatMemoryFailureNotice(kind: MemoryFailureKind, target?: string): string {
+  if (kind === 'worker-conflict' && target && uuidPattern.test(target))
+    return `Background memory reflection could not merge its changes; proposal retained. Run /mh-memory conflicts ${target} to see the affected files and why they conflict.`
   return failureMessages[kind]
 }
 
 export interface MemoryFailureNoticeTracker {
-  report(scope: string, kind: MemoryFailureKind): string | null
+  report(scope: string, kind: MemoryFailureKind, target?: string): string | null
   clear(scope?: string): void
 }
 
@@ -41,10 +45,10 @@ export interface MemoryFailureNoticeTracker {
 export function createMemoryFailureNoticeTracker(): MemoryFailureNoticeTracker {
   const reported = new Map<string, MemoryFailureKind>()
   return {
-    report(scope: string, kind: MemoryFailureKind): string | null {
+    report(scope: string, kind: MemoryFailureKind, target?: string): string | null {
       if (reported.get(scope) === kind) return null
       reported.set(scope, kind)
-      return formatMemoryFailureNotice(kind)
+      return formatMemoryFailureNotice(kind, target)
     },
     clear(scope?: string): void {
       if (scope === undefined) {

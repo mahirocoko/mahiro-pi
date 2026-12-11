@@ -83,7 +83,7 @@ import type {
   Receipt,
   Stage,
 } from './protocol.ts'
-import { legacyView, recoveryCeiling, validateFiles } from './recovery.ts'
+import { legacyView, recoveryCeiling } from './recovery.ts'
 import {
   allowedDirectory,
   allowedPath,
@@ -119,16 +119,13 @@ interface Prepared {
   receipt: Receipt
   record: OperationRecord
 }
-interface RetainedConflictCandidate {
+type RetainedConflictCandidate = {
   id: string
   baseRevision: string
   fileCount: number
-  modern: boolean
-  raw: string
   rawHash: string
   physical: string
-  draft?: Draft
-}
+} & ({ draft: Draft; legacy?: never } | { legacy: View; draft?: never })
 const same = isDeepStrictEqual
 const maintenanceViewTtl = 30 * 60 * 1000
 const bump = (counts: Record<string, number>, path: string) => {
@@ -366,7 +363,12 @@ export class MemoryDataEngine {
     for (const [path, ref] of entries) if ('blob' in ref) texts.set(path, await this.body(path, ref))
     return Object.fromEntries(entries.map(([path]) => [path, texts.get(path)!]))
   }
-  private async certify(c: MemoryConfig, configHash: string, requested?: string): Promise<Base> {
+  private async certify(
+    c: MemoryConfig,
+    configHash: string,
+    requested?: string,
+    selected?: ReadonlySet<string>,
+  ): Promise<Base> {
     const revision = requested ?? (await this.staged('certify-head', () => this.head()))
     if (!revisionPattern.test(revision))
       throw memoryFailure('unknown', 'Invalid revision', undefined, 'certify-head')
@@ -379,7 +381,8 @@ export class MemoryDataEngine {
     for (const entry of tree.split('\0')) {
       if (!entry) continue
       const match = /^(100644|100755) blob ([a-f0-9]{40,64}) +([0-9]+)\t(.+)$/.exec(entry)
-      if (!match || !Object.hasOwn(ledger.sources, match[4])) continue
+      if (!match || !Object.hasOwn(ledger.sources, match[4]) || (selected && !selected.has(match[4])))
+        continue
       const [, , oid, sizeString, path] = match
       const size = Number(sizeString)
       if (!allowedPath(path) || !Number.isSafeInteger(size))
@@ -394,7 +397,11 @@ export class MemoryDataEngine {
       paths.push(path)
       total += size
     }
-    if (paths.length !== Object.keys(ledger.sources).length)
+    const ledgerPaths = Object.keys(ledger.sources)
+    if (
+      paths.length !==
+      (selected ? ledgerPaths.filter((path) => selected.has(path)).length : ledgerPaths.length)
+    )
       throw memoryFailure('unknown', 'Invalid memory layout', undefined, 'certify-tree')
     if (total > c.totalBytes)
       throw memoryFailure('budget', 'Memory total budget exceeded', undefined, 'certify-total-budget')
@@ -422,8 +429,10 @@ export class MemoryDataEngine {
     })
     // Cache contains immutable refs only; every request still reads config/ledger/HEAD.
     const base = { revision, refs: Object.fromEntries(paths.map((path) => [path, refs[path]])), ledger }
-    this.bases.set(`${revision}:${configHash}`, base)
-    if (this.bases.size > 64) this.bases.delete(this.bases.keys().next().value!)
+    if (!selected) {
+      this.bases.set(`${revision}:${configHash}`, base)
+      if (this.bases.size > 64) this.bases.delete(this.bases.keys().next().value!)
+    }
     if (this.certificates.size > 32768) this.certificates.delete(this.certificates.keys().next().value!)
     return base
   }
@@ -844,10 +853,19 @@ export class MemoryDataEngine {
     await this.gate([this.folder], [], 'view')
     await privateDirectory(this.folder, true)
     await this.reclaimNamespaceCapacity()
+    await this.requireReconciledJournal(true)
+  }
+  private async requireReconciledJournal(create = false) {
     const journal = join(this.folder, 'journal')
     await this.gate([journal], [], 'view')
-    await privateDirectory(journal, true)
-    const names = await readdir(journal)
+    let names: string[]
+    try {
+      await privateDirectory(journal, create)
+      names = await readdir(journal)
+    } catch (error) {
+      if (!create && (error as NodeJS.ErrnoException).code === 'ENOENT') return
+      throw error
+    }
     if (names.length >= 64)
       throw memoryFailure('capacity', 'Unreconciled journal capacity requires explicit maintenance')
     // Never import/trust persisted manifests/certificates or silently reclaim proposals.
@@ -860,6 +878,8 @@ export class MemoryDataEngine {
       } catch {
         throw Error('Unreconciled or invalid durable operation blocks mutation')
       }
+      if (name !== `${value.immutable.plan.id}.json`)
+        throw memoryFailure('publication-blocked', 'Unrecognized publication journal identity')
       if (!['reconciled_committed', 'not_committed_dirty'].includes(value.receipt.stage))
         throw memoryFailure('publication-blocked', 'Unreconciled publication blocks mutation; no replay')
     }
@@ -1613,109 +1633,22 @@ export class MemoryDataEngine {
       throw error
     }
   }
-  private async retained(
-    id: string,
-    modern: boolean,
-    prepared?: { raw: string; draft: Draft; physical: string },
-  ): Promise<{ v: View; rawHash: string; physical: string }> {
-    const physical =
-      prepared?.physical ?? (modern ? await this.manifest({ id }) : join(this.root, '.views', `${id}.json`))
-    const raw = prepared?.raw ?? (await this.read(physical, modern ? 2 * 1024 * 1024 : 40 * 1024 * 1024))
-    if (!modern) {
-      const v = legacyView(raw, id)
-      await this.gate(
-        Object.keys(v.files).map((p) => join(this.root, p)),
-        Object.keys(v.files),
-        'view',
+  private async certifyRetainedBase(draft: Draft) {
+    await this.staged('retained-base', async () => {
+      const { config } = await this.config()
+      const certified = await this.certify(
+        { ...config, ...recoveryCeiling },
+        draft.configHash,
+        draft.base.revision,
       )
-      return { v, rawHash: digest(raw), physical }
-    }
-    const d = prepared?.draft ?? parseDraft(raw)
-    if (
-      !objectShape(d, [
-        'version',
-        'id',
-        'project',
-        'shared',
-        'configHash',
-        'base',
-        'overlay',
-        'state',
-        'deadline',
-      ]) ||
-      Object.keys(d).length !== 9 ||
-      d.version !== 2 ||
-      d.id !== id ||
-      !uuidPattern.test(id) ||
-      typeof d.project !== 'string' ||
-      !idPattern.test(d.project) ||
-      typeof d.shared !== 'boolean' ||
-      typeof d.configHash !== 'string' ||
-      !/^[a-f0-9]{64}$/.test(d.configHash) ||
-      !Number.isSafeInteger(d.deadline) ||
-      !['open', 'ready', 'conflict', 'committed', 'cancelled'].includes(d.state) ||
-      !objectShape(d.base, ['revision', 'refs', 'ledger']) ||
-      Object.keys(d.base).length !== 3 ||
-      !d.overlay ||
-      typeof d.overlay !== 'object' ||
-      Array.isArray(d.overlay) ||
-      Object.keys(d.overlay).length > limits.changes - 1
-    )
-      throw Error('Invalid persisted view metadata')
-    const ledger = parseLedger(JSON.stringify(d.base.ledger))
-    const c = (await this.config()).config
-    const certified = await this.certify({ ...c, ...recoveryCeiling }, d.configHash, d.base.revision)
-    const refs = Object.fromEntries(
-      Object.entries(certified.refs).filter(([p]) => allowedPath(p, d.shared ? undefined : d.project)),
-    )
-    if (!same(refs, d.base.refs) || !same(ledger, certified.ledger))
-      throw Error('Persisted base differs from recertified revision')
-    for (const [path, ref] of Object.entries(d.overlay)) {
-      if (!allowedPath(path, d.shared ? undefined : d.project)) throw Error('Invalid persisted overlay scope')
-      if (ref === null) {
-        if (['Core.md', 'index.md'].includes(path)) throw Error('Invalid persisted removal')
-        continue
-      }
-      if (
-        !objectShape(ref, ['blob', 'hash', 'size', 'sources', 'identity']) ||
-        Object.keys(ref).length !== 5 ||
-        typeof ref.blob !== 'string' ||
-        !uuidPattern.test(ref.blob) ||
-        typeof ref.hash !== 'string' ||
-        !/^[a-f0-9]{64}$/.test(ref.hash) ||
-        !Number.isSafeInteger(ref.size) ||
-        ref.size < 0 ||
-        ref.size > limits.file ||
-        typeof ref.identity !== 'string' ||
-        !Array.isArray(ref.sources)
+      const refs = Object.fromEntries(
+        Object.entries(certified.refs).filter(([path]) =>
+          allowedPath(path, draft.shared ? undefined : draft.project),
+        ),
       )
-        throw Error('Invalid persisted overlay metadata')
-    }
-    const files: Record<string, MemoryFile> = {}
-    const retainedRefs = Object.entries(this.files(d))
-    const retainedTexts = await this.bodies(retainedRefs)
-    for (const [path, ref] of retainedRefs) files[path] = { text: retainedTexts[path], sources: ref.sources }
-    validateFiles(files, d.shared ? undefined : d.project)
-    return {
-      v: {
-        id,
-        project: d.project,
-        ...(d.shared ? { scope: 'primary' as const } : {}),
-        configHash: d.configHash,
-        base: {
-          revision: d.base.revision,
-          files: {},
-          forgottenPaths: ledger.forgottenPaths,
-          forgottenSources: ledger.forgottenSources,
-          reviewed: ledger.reviewed,
-        },
-        files,
-        state: d.state === 'ready' ? 'open' : d.state,
-        deadline: d.deadline,
-      },
-      rawHash: digest(raw),
-      physical,
-    }
+      if (!same(refs, draft.base.refs) || !same(draft.base.ledger, certified.ledger))
+        throw Error('Persisted base differs from recertified revision')
+    })
   }
   private async retainedDiscarded(id: string, rawHash: string) {
     const marker = join(this.folder, 'discarded', `${id}.json`)
@@ -1769,10 +1702,9 @@ export class MemoryDataEngine {
         id,
         baseRevision: view.base.revision,
         fileCount: Object.keys(view.files).length,
-        modern: false,
-        raw,
         rawHash,
         physical,
+        legacy: view,
       })
     }
     for (const { id, physical } of modern) {
@@ -1786,8 +1718,6 @@ export class MemoryDataEngine {
         id,
         baseRevision: draft.base.revision,
         fileCount: this.retainedDraftFileCount(draft),
-        modern: true,
-        raw,
         rawHash,
         physical,
         draft,
@@ -1795,20 +1725,125 @@ export class MemoryDataEngine {
     }
     return matches
   }
-  private async retainedConflict(project: string, target: string, candidates?: RetainedConflictCandidate[]) {
-    const candidate = (candidates ?? (await this.retainedConflictCandidates(project))).find(
-      ({ id }) => id === target,
+  private selectRetainedConflict(candidates: RetainedConflictCandidate[], target: string) {
+    const matches = candidates.filter(({ id }) => id === target)
+    if (matches.length !== 1) throw memoryFailure('out-of-scope', 'Unknown or ambiguous scoped conflict')
+    return matches[0]!
+  }
+  private async assertRetainedConflictCurrent(candidate: RetainedConflictCandidate) {
+    if (
+      digest(await this.read(candidate.physical, candidate.draft ? 2 * 1024 * 1024 : 40 * 1024 * 1024)) !==
+        candidate.rawHash ||
+      (await this.retainedDiscarded(candidate.id, candidate.rawHash))
     )
-    if (!candidate) throw Error('Unknown scoped conflict')
-    const selected = candidate.modern
-      ? await this.retained(candidate.id, true, {
-          raw: candidate.raw,
-          draft: candidate.draft!,
-          physical: candidate.physical,
-        })
-      : await this.retained(candidate.id, false)
-    if (selected.rawHash !== candidate.rawHash) throw Error('Retained view changed during recovery')
-    return selected
+      throw memoryFailure('CAS', 'Retained view changed during recovery')
+  }
+  private async gateRetainedPaths(paths: string[]) {
+    await this.gate(
+      paths.map((path) => join(this.root, path)),
+      paths,
+      'view',
+    )
+  }
+  private async inspectRetainedDraft(
+    draft: Draft,
+    args: Input<'conflicts'>,
+    config: MemoryConfig,
+    configHash: string,
+    revision: string,
+    ledger: Ledger,
+  ) {
+    await this.certifyRetainedBase(draft)
+    const scope = draft.shared ? undefined : args.project
+    const refs = this.files(draft)
+    const hidden = (path: string) =>
+      suppressed(ledger, path, [...(refs[path]?.sources ?? []), ...(draft.base.refs[path]?.sources ?? [])])
+    if (args.path !== undefined) {
+      const path = args.path
+      if (!allowedPath(path, scope)) throw memoryFailure('out-of-scope', 'Path outside conflict scope')
+      await this.gate([join(this.root, path)], [path], 'view')
+      if (hidden(path)) return { id: draft.id, path, suppressedByForgetting: true }
+      const ref = refs[path]
+      if (!ref) return { id: draft.id, path, removed: true }
+      let text: string
+      if ('blob' in ref) {
+        const physical = join(this.folder, 'blobs', ref.blob)
+        await this.gate([physical], [path], 'data')
+        try {
+          // Review is not adoption: accept a restored private file only if its exact
+          // bytes still match the certified proposal reference. Mutation paths keep
+          // the original identity checks in body()/active().
+          const raw = await readPrivate(physical, ref.size, true)
+          text = raw.toString('utf8')
+          if (raw.length !== ref.size || !raw.equals(Buffer.from(text)) || digest(text) !== ref.hash)
+            return { id: draft.id, path, bodyUnavailable: 'unverified' }
+          validateFile(path, { text, sources: ref.sources }, recoveryCeiling)
+        } catch (error) {
+          return {
+            id: draft.id,
+            path,
+            bodyUnavailable: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unverified',
+          }
+        }
+        await this.gate([physical], [path], 'data')
+      } else {
+        text = await this.staged('retained-body', () => this.body(path, ref))
+      }
+      const current = ledger.sources[path]
+        ? await this.git(['show', `${revision}:${path}`], [path])
+        : undefined
+      return this.retainedPage(draft.id, draft.base.revision, path, text, ref.sources, current, args)
+    }
+
+    // Compare refs, not bodies. One unavailable overlay must not hide the other changes.
+    const changed = Object.keys(draft.overlay)
+      .filter((path) => !sameContent(draft.base.refs[path], refs[path]))
+      .sort()
+    const files = Object.keys(refs)
+      .filter((path) => !hidden(path))
+      .sort()
+    const visible = changed.filter((path) => !hidden(path))
+    const disclosed = [...new Set([...files, ...visible])]
+    await this.gate(
+      disclosed.map((path) => join(this.root, path)),
+      disclosed,
+      'view',
+    )
+    const current = visible.length
+      ? (await this.certify({ ...config, ...recoveryCeiling }, configHash, revision, new Set(visible))).refs
+      : {}
+    const changes = visible.map((path) => ({
+      path,
+      reason: sameContent(refs[path], current[path])
+        ? 'already-current'
+        : sameContent(draft.base.refs[path], current[path])
+          ? 'no-current-overlap'
+          : 'committed-file-changed',
+    }))
+    return { id: draft.id, files, changes, hiddenChanges: changed.length - visible.length, revision }
+  }
+  private retainedPage(
+    id: string,
+    baseRevision: string,
+    path: string,
+    body: string,
+    sources: string[],
+    current: string | undefined,
+    { offset = 0, limit = 4096 }: Input<'conflicts'>,
+  ) {
+    const text = [...body]
+    return {
+      id,
+      path,
+      text: text.slice(offset, offset + limit).join(''),
+      offset,
+      totalCharacters: text.length,
+      truncated: offset > 0 || offset + limit < text.length,
+      sources,
+      proposalHash: digest(body),
+      currentHash: current === undefined ? null : digest(current),
+      baseRevision,
+    }
   }
   private async conflicts(args: Input<'conflicts'>) {
     const offset = args.offset ?? 0
@@ -1822,7 +1857,9 @@ export class MemoryDataEngine {
       (args.path === undefined && (offset !== 0 || limit !== 4096))
     )
       throw Error('Invalid conflict paging')
-    const { configHash } = await this.config()
+    const { config, configHash } = await this.config()
+    if (args.expectedConfigHash !== undefined && args.expectedConfigHash !== configHash)
+      throw memoryFailure('CAS', 'Conflict project configuration changed')
     const revision = await this.head()
     const ledger = await this.ledger(revision)
     const candidates = await this.retainedConflictCandidates(args.project)
@@ -1837,38 +1874,40 @@ export class MemoryDataEngine {
         total: candidates.length,
       }
     else {
-      const selected = await this.retainedConflict(args.project, args.target, candidates)
-      const { v } = selected
-      if (args.path === undefined) result = { id: v.id, files: Object.keys(v.files).sort() }
-      else {
-        const path = args.path
-        if (!allowedPath(path, v.scope === 'primary' ? undefined : args.project))
-          throw Error('Path outside conflict scope')
-        const file = v.files[path]
-        if (!file) result = { id: v.id, path, removed: true }
-        else if (suppressed(ledger, path, file.sources))
-          result = { id: v.id, path, suppressedByForgetting: true }
-        else {
-          const text = [...file.text]
-          const current = ledger.sources[path]
-            ? await this.git(['show', `${revision}:${path}`], [path])
-            : undefined
+      const candidate = this.selectRetainedConflict(candidates, args.target)
+      if (candidate.draft) {
+        result = await this.inspectRetainedDraft(candidate.draft, args, config, configHash, revision, ledger)
+      } else {
+        const v = candidate.legacy
+        await this.gateRetainedPaths(Object.keys(v.files))
+        const hidden = (path: string) =>
+          suppressed(ledger, path, [
+            ...(v.files[path]?.sources ?? []),
+            ...(v.base.files[path]?.sources ?? []),
+          ])
+        if (args.path === undefined) {
           result = {
             id: v.id,
-            path,
-            text: text.slice(offset, offset + limit).join(''),
-            offset,
-            totalCharacters: text.length,
-            truncated: offset > 0 || offset + limit < text.length,
-            sources: file.sources,
-            proposalHash: digest(file.text),
-            currentHash: current === undefined ? null : digest(current),
-            baseRevision: v.base.revision,
+            files: Object.keys(v.files)
+              .filter((path) => !hidden(path))
+              .sort(),
+          }
+        } else {
+          const path = args.path
+          if (!allowedPath(path, v.scope === 'primary' ? undefined : args.project))
+            throw memoryFailure('out-of-scope', 'Path outside conflict scope')
+          const file = v.files[path]
+          if (hidden(path)) result = { id: v.id, path, suppressedByForgetting: true }
+          else if (!file) result = { id: v.id, path, removed: true }
+          else {
+            const current = ledger.sources[path]
+              ? await this.git(['show', `${revision}:${path}`], [path])
+              : undefined
+            result = this.retainedPage(v.id, v.base.revision, path, file.text, file.sources, current, args)
           }
         }
       }
-      if (digest(await this.read(selected.physical, 40 * 1024 * 1024)) !== selected.rawHash)
-        throw Error('Retained view changed during recovery')
+      await this.assertRetainedConflictCurrent(candidate)
     }
     if ((await this.config()).configHash !== configHash || (await this.head()) !== revision)
       throw Error('Conflict recovery revision changed')
@@ -1948,15 +1987,37 @@ export class MemoryDataEngine {
     }
   }
   private async discard(args: Input<'discard'>) {
-    const selected = await this.retainedConflict(args.project, args.target)
-    await this.initializeNamespace() // unknown mutation records are never discardable
-    if ((await this.head()) !== args.revision) throw memoryFailure('CAS', 'Stale memory revision')
-    if (digest(await this.read(selected.physical, 40 * 1024 * 1024)) !== selected.rawHash)
-      throw Error('Retained view changed')
-    await this.write(
-      join(this.folder, 'discarded', `${args.target}.json`),
-      `${JSON.stringify({ id: args.target, hash: selected.rawHash })}\n`,
+    const { configHash } = await this.config()
+    if (args.expectedConfigHash !== undefined && args.expectedConfigHash !== configHash)
+      throw memoryFailure('CAS', 'Conflict project configuration changed')
+    const selected = this.selectRetainedConflict(
+      await this.retainedConflictCandidates(args.project),
+      args.target,
     )
+    const checkSelection = async () => {
+      await this.requireReconciledJournal()
+      await this.assertRetainedConflictCurrent(selected)
+      if ((await this.config()).configHash !== configHash || (await this.head()) !== args.revision)
+        throw memoryFailure('CAS', 'Stale conflict revision or configuration')
+    }
+    await checkSelection()
+    if (selected.draft) {
+      await this.certifyRetainedBase(selected.draft)
+      await this.gateRetainedPaths([
+        ...new Set([...Object.keys(selected.draft.base.refs), ...Object.keys(selected.draft.overlay)]),
+      ])
+      // Discard marks an exact manifest; no overlay contents or original inode are needed.
+      for (const [path, ref] of Object.entries(selected.draft.overlay))
+        if (ref) await this.gate([join(this.folder, 'blobs', ref.blob)], [path], 'data')
+    } else await this.gateRetainedPaths(Object.keys(selected.legacy.files))
+    const marker = join(this.folder, 'discarded', `${args.target}.json`)
+    const created = await createPrivate(
+      marker,
+      `${JSON.stringify({ id: args.target, hash: selected.rawHash })}\n`,
+      checkSelection,
+      (physical) => this.gate(physical, [], 'view'),
+    )
+    if (!created) throw memoryFailure('CAS', 'Retained discard marker already exists')
     return { discarded: args.target }
   }
   private async episodes(project: string) {

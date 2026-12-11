@@ -118,9 +118,9 @@ export function createStatusPublisher(deps: {
     publishStatusText(ctx, formatReflectionStatus(mode, steps, ctx.mode))
   }
 
-  const notifyFailure = (ctx: ExtensionContext, kind: MemoryFailureKind) => {
+  const notifyFailure = (ctx: ExtensionContext, kind: MemoryFailureKind, target?: string) => {
     if (!deps.isActive() || !isPrimaryUi(ctx)) return
-    const message = failureNotices.report(ctx.sessionManager.getSessionId(), kind)
+    const message = failureNotices.report(ctx.sessionManager.getSessionId(), kind, target)
     if (message && typeof ctx.ui.notify === 'function') ctx.ui.notify(message, 'warning')
   }
 

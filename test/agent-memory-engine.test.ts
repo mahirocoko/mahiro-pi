@@ -2900,15 +2900,13 @@ test('retained v2 and legacy conflicts recover after restart with code-point pag
   const f = fixture(1)
   let restarted: MemoryEngineController | undefined
   try {
+    const seed = f.store.createView('project')
+    const originalFile = seed.files['global/file-0.md'].text
+    f.store.edit(seed, 'global/file-0.md', digest(originalFile), originalFile, ['base-source-only'])
+    f.store.integrate(seed)
     const legacy = f.store.createView('project')
     const base = f.store.snapshot().revision
-    f.store.edit(
-      legacy,
-      'global/file-0.md',
-      digest(legacy.files['global/file-0.md'].text),
-      '# Legacy 😀 proposal\n',
-      ['source-one'],
-    )
+    f.store.edit(legacy, 'global/file-0.md', digest(originalFile), '# Legacy 😀 proposal\n', [])
     const proposal = await f.engine.request('create', { project: 'project' }, f.context)
     const original = await read(f, proposal.view, 'global/file-0.md')
     await f.engine.request(
@@ -2922,8 +2920,22 @@ test('retained v2 and legacy conflicts recover after restart with code-point pag
       },
       f.context,
     )
+    const unrelated = 'global/unrelated-proposal.md'
+    await f.engine.request(
+      'edit',
+      {
+        view: proposal.view,
+        path: unrelated,
+        expectedHash: null,
+        text: '# Other proposed note\n',
+        sources: [],
+      },
+      f.context,
+    )
     const winner = f.store.createView('project')
     f.store.edit(winner, 'global/file-0.md', digest(winner.files['global/file-0.md'].text), '# Winner\n', [])
+    const unrelatedCurrent = 'global/unrelated-current.md'
+    f.store.edit(winner, unrelatedCurrent, null, '# Unrelated current file\n', [])
     f.store.integrate(winner)
     assert.ok('conflict' in f.store.integrate(legacy))
     await f.engine.request('ready', { view: proposal.view }, f.context)
@@ -2956,8 +2968,28 @@ test('retained v2 and legacy conflicts recover after restart with code-point pag
     assert.equal(page.baseRevision, base)
     assert.equal(page.proposalHash, digest('# New 😀 proposal\n'))
     await assert.rejects(
+      restarted.request(
+        'conflicts',
+        { project: 'project', target: proposal.view, expectedConfigHash: '0'.repeat(64) },
+        f.context,
+      ),
+      engineError({ reason: 'CAS' }),
+    )
+    const beforeForgetting = await restarted.request(
+      'conflicts',
+      { project: 'project', target: proposal.view },
+      {
+        ...f.context,
+        current: (targets) => !targets.logical.includes(unrelatedCurrent) && f.context.current(targets),
+      },
+    )
+    assert.deepEqual(beforeForgetting.changes, [
+      { path: 'global/file-0.md', reason: 'committed-file-changed' },
+      { path: unrelated, reason: 'no-current-overlap' },
+    ])
+    await assert.rejects(
       restarted.request('conflicts', { project: 'other', target: proposal.view }, f.context),
-      engineError(),
+      engineError({ reason: 'out-of-scope' }),
     )
     assert.deepEqual(
       await restarted.request(
@@ -2977,6 +3009,21 @@ test('retained v2 and legacy conflicts recover after restart with code-point pag
       ),
       { id: proposal.view, path: 'global/file-0.md', suppressedByForgetting: true },
     )
+    f.store.forget(f.store.snapshot().revision, [], ['base-source-only'], 'project')
+    const legacyDetail = await restarted.request(
+      'conflicts',
+      { project: 'project', target: legacy.id },
+      f.context,
+    )
+    assert.ok(!(legacyDetail.files as string[]).includes('global/file-0.md'))
+    assert.deepEqual(
+      await restarted.request(
+        'conflicts',
+        { project: 'project', target: legacy.id, path: 'global/file-0.md' },
+        f.context,
+      ),
+      { id: legacy.id, path: 'global/file-0.md', suppressedByForgetting: true },
+    )
     await restarted.request(
       'discard',
       { project: 'project', target: legacy.id, revision: f.store.snapshot().revision },
@@ -2991,7 +3038,7 @@ test('retained v2 and legacy conflicts recover after restart with code-point pag
     writeFileSync(manifest, JSON.stringify(parsed))
     await assert.rejects(
       restarted.request('conflicts', { project: 'project', target: proposal.view }, f.context),
-      engineError(),
+      engineError({ reason: 'unknown', failureStage: 'retained-base' }),
     )
     assert.equal(
       (await restarted.request('conflicts', { project: 'project' }, f.context)).total,
@@ -3025,6 +3072,90 @@ test('retained v2 and legacy conflicts recover after restart with code-point pag
     )
     assert.deepEqual(readFileSync(manifest), originalManifest, 'unknown publication is not discard authority')
     assert.ok(existsSync(unknownJournal), 'unknown mutation record is retained; never evicted or replayed')
+
+    const blob = join(f.root, '.views', '.engine-v2', 'blobs', parsed.overlay[unrelated].blob)
+    const readOverlay = () =>
+      restarted!.request(
+        'conflicts',
+        { project: 'project', target: proposal.view, path: unrelated },
+        f.context,
+      )
+    const originalPage = await readOverlay()
+    assert.equal(originalPage.text, '# Other proposed note\n')
+    const originalBlob = readFileSync(blob)
+    renameSync(blob, `${blob}.original`)
+    writeFileSync(blob, originalBlob, { mode: 0o600 })
+    assert.notEqual(lstatSync(blob).ino, lstatSync(`${blob}.original`).ino)
+    assert.deepEqual(
+      await readOverlay(),
+      originalPage,
+      'exact restored bytes are inspectable after inode drift',
+    )
+    const altered = Buffer.from(originalBlob)
+    altered[2] = 0x58
+    writeFileSync(blob, altered)
+    assert.deepEqual(await readOverlay(), {
+      id: proposal.view,
+      path: unrelated,
+      bodyUnavailable: 'unverified',
+    })
+    rmSync(blob) // This synthetic overlay is unavailable; no other file may become unreadable because of it.
+    const detail = await restarted.request(
+      'conflicts',
+      { project: 'project', target: proposal.view },
+      f.context,
+    )
+    assert.deepEqual(detail.changes, [{ path: unrelated, reason: 'no-current-overlap' }])
+    assert.equal(detail.hiddenChanges, 1)
+    assert.ok(
+      !(detail.files as string[]).includes('global/file-0.md'),
+      'forgetting hides paths as well as text',
+    )
+    assert.deepEqual(await readOverlay(), { id: proposal.view, path: unrelated, bodyUnavailable: 'missing' })
+    execFileSync('mkfifo', ['-m', '600', blob])
+    const fifoRead = await restarted.request(
+      'conflicts',
+      { project: 'project', target: proposal.view, path: unrelated },
+      { ...f.context, signal: AbortSignal.timeout(1500) },
+    )
+    assert.deepEqual(fifoRead, { id: proposal.view, path: unrelated, bodyUnavailable: 'unverified' })
+    assert.deepEqual(
+      await restarted
+        .request(
+          'conflicts',
+          { project: 'project', target: proposal.view, path: 'Core.md', limit: 1 },
+          f.context,
+        )
+        .then(({ suppressedByForgetting, text }) => ({ suppressedByForgetting, text })),
+      { suppressedByForgetting: undefined, text: '#' },
+    )
+    rmSync(blob) // Only the FIFO created by this fixture; restore the missing-body case.
+    const revision = f.store.snapshot().revision
+    const discardArgs = { project: 'project', target: proposal.view, revision }
+    const marker = join(f.root, '.views', '.engine-v2', 'discarded', `${proposal.view}.json`)
+    await assert.rejects(restarted.request('discard', discardArgs, f.context), engineError())
+    assert.equal(
+      existsSync(marker),
+      false,
+      'unreadable body is not permission to bypass an unknown operation',
+    )
+    rmSync(unknownJournal) // Remove only the synthetic invalid operation, not a product recovery step.
+    await assert.rejects(
+      restarted.request('discard', { ...discardArgs, project: 'other' }, f.context),
+      engineError({ reason: 'out-of-scope' }),
+    )
+    await assert.rejects(
+      restarted.request('discard', { ...discardArgs, revision: base }, f.context),
+      engineError({ reason: 'CAS' }),
+    )
+    assert.deepEqual(await restarted.request('discard', discardArgs, f.context), { discarded: proposal.view })
+    assert.deepEqual(JSON.parse(readFileSync(marker, 'utf8')), {
+      id: proposal.view,
+      hash: digest(originalManifest.toString('utf8')),
+    })
+    assert.equal((await restarted.request('conflicts', { project: 'project' }, f.context)).total, 0)
+    assert.deepEqual(readFileSync(manifest), originalManifest)
+    assert.equal(f.store.snapshot().revision, revision)
   } finally {
     if (restarted) {
       const pid = restarted.pid

@@ -228,8 +228,9 @@ test('source registrations observe only returned authorized owner results, not e
 
 test('failure notice tracker deduplicates repeated failures per scope and re-arms after recovery', () => {
   const tracker = createMemoryFailureNoticeTracker()
-  const first = tracker.report('session-a', 'worker-conflict')
-  assert.match(first ?? '', /conflict/i)
+  const proposal = '779263c7-3b4a-4b64-a747-8db00613bdab'
+  const first = tracker.report('session-a', 'worker-conflict', proposal)
+  assert.ok(first?.includes(`/mh-memory conflicts ${proposal}`))
   assert.equal(tracker.report('session-a', 'worker-conflict'), null)
   const changed = tracker.report('session-a', 'worker-deadline')
   assert.match(changed ?? '', /timed out/i)

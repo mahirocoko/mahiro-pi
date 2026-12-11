@@ -978,6 +978,20 @@ in committed memory or the next prompt. Another authorized primary in the same p
 uses the existing retained conflict format and capacity bounds. There is no automatic replay: after the
 block clears, compare the proposal with the then-current file before integrating.
 
+For background conflicts, `/mh-memory conflicts` lists retained proposal IDs in the current project.
+`/mh-memory conflicts <id>` shows affected files and whether their committed content or source links
+changed since the draft, already match the draft, or do not overlap at the current revision. This is a
+current comparison, not a replay of the original attempt. Forgotten changes are counted without paths or
+text. Use `agent_memory_manage` with `action: 'conflicts'`, `target` and `path` to page a proposed body.
+An unavailable overlay does not block the comparison or reads of other proposal files. A file page can
+report `bodyUnavailable: 'missing'` or `'unverified'` without exposing unverified contents. Read-only review
+can show a restored private overlay when its byte length and SHA-256 still match the retained proposal;
+publication still requires the original evidence checks. Inspection never merges or discards.
+Worker proposals require reviewing and reapplying desired edits against current memory; they do not qualify
+for `integrate-proposal`. `discard` marks one verified same-project conflict at the current revision,
+even if an overlay body is missing or unreadable. It does not write HEAD or erase stored bytes, and
+unreconciled publication records still block it.
+
 For an explicitly selected ABI2 primary proposal, use:
 
 ```json
