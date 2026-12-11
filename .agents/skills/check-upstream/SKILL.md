@@ -108,8 +108,9 @@ behavior. Do not create one finding per commit or a new gap/percentage taxonomy.
 
 Follow Letta's current implementation directly. Adapt only for a concrete existing
 Mahiro authority, privacy, security or transport conflict; do not invent another
-specification or proof matrix for matching behavior. Keep live ABI1/ABI2 separate
-from disconnected `lib/agent-memory/local/` experiments. Do not copy brand assets.
+specification or proof matrix for matching behavior. Review the live ABI1/ABI2
+owners named in `docs/agent-memory.md`; the removed synthetic local service is
+historical evidence only. Do not copy brand assets.
 
 Route risk through current repository contracts: public SDK APIs and lazy runtime
 loading; kernel/Root/PSS ownership; generation and foreground PID fences; exact-root

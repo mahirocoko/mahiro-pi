@@ -67,10 +67,10 @@ If another turn or reflection job committed a new revision while your draft view
 - **Repair**:
   1. Read the latest committed state of your target file(s) with `agent_memory_read({ "path": "<target-path>" })` to capture the new `currentRevision` and `hash`.
   2. Re-apply your edits cleanly on top of the latest file content using `agent_memory_edit` with the updated `expectedHash`.
-  3. Call `agent_memory_commit({ "revision": "<latestRevision>", "message": "memory(self): <summary>" })`.
+  3. Publish with `agent_memory_commit({ "revision": "<draftBaseRevision>" })` using the base of the new draft.
 
 ### 3. `Lossless Retention Guard` rejection
-Protected files (`Core.md`, `system/persona.md`, `system/human/**`, `projects/<id>/system/**`) reject edits that remove a section heading or shrink a file of at least 160 characters by more than 20–35% unless the same draft commit records the superseded belief in `reference/**`, `projects/<id>/reference/**`, or `archives/**`.
+The [retention contract](../../docs/agent-memory.md#edit-commit-and-recover) distinguishes the mechanical checks on protected files from the earlier curation threshold for archiving superseded details.
 - **Repair**:
   1. In the **same draft view** before calling `agent_memory_commit`, write or append the superseded detail/history and rationale into an appropriate `reference/<topic>.md`, `projects/<id>/reference/<topic>.md`, or `archives/<topic>.md` file (and link it in `<dir>/index.md` and `index.md`).
   2. Or, if the edit was only meant to add/refine a fact, keep the existing sections intact and use `mode: "patch"` or `mode: "append"` rather than replacing the whole file with a shorter draft.
@@ -84,7 +84,7 @@ In Tiered v2, every directory containing memory files must have its own `<dir>/i
 ## Failure Checklist
 
 1. Run `agent_memory_manage({ "action": "status" })` and `agent_memory_manage({ "action": "doctor" })`.
-2. If the store is uninitialized, run `agent_memory_manage({ "action": "init" })`.
+2. If the store is confirmed absent, follow `initializing-memory`; do not initialize over existing data.
 3. Always `agent_memory_read` each target file immediately before `agent_memory_edit` so `expectedHash` and `revision` are current.
 4. Preserve `name` + `description` frontmatter on non-index tiered files and never modify `read_only` files or fields.
 5. Link every new or moved file in both `<dir>/index.md` and root `index.md` before calling `agent_memory_commit`.

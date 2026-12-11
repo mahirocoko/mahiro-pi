@@ -6,7 +6,7 @@ description: Maintains deferred memory (reference/**, projects/*/reference/**, a
 Deferred memory contains accumulated knowledge that matters only when its subject comes up. If the agent needs the knowledge on most turns (such as user identity, pets, or recurring collaboration preferences), it belongs in core memory: use the `maintaining-core-memory` skill (`system/human/identity.md`, `system/human/prefs/*.md`, `projects/<id>/system/*.md`).
 
 Deferred memory should NOT be used to store:
-- Raw interaction logs that can already be looked up via historical recall (`continuity_recall`). Reserve deferred memory for knowledge *derived* and synthesized from experience, organized for progressive disclosure.
+- Raw interaction logs. Use `recall_search` and `recall_read` for bounded historical quotes where available; keep deferred memory for synthesized knowledge.
 - Secrets, tokens, credentials, or `.env` values. Reference secrets by variable name only, such as `$SECRET_NAME`.
 
 ## Layout and limits

@@ -2,6 +2,11 @@
 
 [← Roadmap](letta-parity-roadmap.md) · [Memory contract](agent-memory.md) · [R5 recovery](letta-parity-r5.md)
 
+> Historical checkpoint. [v0.23.0](releases/0.23.0.md) removed the synthetic local
+> service and `memory-rehearsal.mjs`. The commands below are retained for provenance
+> and do not run from the current checkout. The [current memory guide](agent-memory.md)
+> owns live export and recovery instructions.
+
 ## Checkpoint and owners
 
 Source/synthetic checkpoint against Mahiro `f240b89`, task
@@ -154,8 +159,9 @@ R6-I/O/H, not inferred from these fixtures.
 
 ## Fixed-synthetic rehearsal operator
 
-`node scripts/cli/memory-rehearsal.mjs` is a standalone source operator, not an installed Pi
-command, migration product or live authority selector. It accepts exactly
+At this checkpoint, `node scripts/cli/memory-rehearsal.mjs` was a standalone source
+operator, not an installed Pi command, migration product or live authority selector.
+Its historical interface accepted exactly
 `preview|apply|status|rollback`, `--target` and `--fixture r6-basic-v1`.
 `apply` and `rollback` additionally require the exact `--operation` and `--expect`
 returned by preview. Unknown, duplicate, missing and alternate-authority flags

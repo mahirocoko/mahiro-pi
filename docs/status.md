@@ -62,8 +62,12 @@ Their colors, scripts and runtime integration are not imported.
   is bounded, sequential and read-only, disables external diff/textconv, and never
   fetches. Untracked directories count once.
 - Input/output/cache/cost totals come from native usage-bearing session entries,
-  counted once across compaction. Cache-hit rate is for the latest assistant
-  prompt, not a whole-session average.
+  counted once across compaction. This includes usage recorded with Pi 1.8's
+  `pi.appendUsage()` when an extension actually records it; child activity
+  alone is not billed usage. Cache-hit rate is for the latest assistant prompt,
+  not a whole-session average. Separately, [Pi 1.9.1](https://github.com/earendil-works/pi/releases/tag/v1.9.1)
+  aligns the native export header totals with `/session`. That upstream fix does
+  not change Mahiro's footer or enable quota reporting.
 - Context keeps zero distinct from unknown. Public model capacity is only a
   fallback; model switches suppress old context until valid matching usage.
 - Subscription/route labels use public provider/model evidence. Unavailable is

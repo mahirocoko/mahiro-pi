@@ -2,6 +2,11 @@
 
 [← Roadmap](letta-parity-roadmap.md) · [Memory contract](agent-memory.md) · [R3 trajectory](letta-parity-r3.md)
 
+> Historical checkpoint. [v0.23.0](releases/0.23.0.md) removed the synthetic local
+> service and `palace-preview.mjs`. The owners and examples below describe the
+> checkpoint checkout, not current tools. Use the [current memory guide](agent-memory.md)
+> for maintained memory and the offline Palace export.
+
 ## Scope and evidence boundary
 
 2026-10-30 source milestone, extended from Mahiro

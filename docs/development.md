@@ -1,6 +1,6 @@
 # Development and release
 
-[← Documentation](README.md) · [Source release record](releases/0.14.4.md)
+[← Documentation](README.md) · [Source release records](README.md#develop-and-release)
 
 ## Upstream reviews
 
@@ -22,6 +22,39 @@ or authoring the skill. Follow the current [Letta roadmap](letta-parity-roadmap.
 for its clean-checkout and `git pull --ff-only` requirement. Keep optional
 reports/caches under ignored `.agent-state/runtime/upstream-review/` within the
 existing state budget.
+
+### Pi CLI and SDK baseline
+
+[Pi 1.9.1](https://github.com/earendil-works/pi/releases/tag/v1.9.1), released on
+December 10, 2026, is newer than this checkout's **1.7.0** dev pins for
+`@earendil-works/pi-coding-agent`, `pi-ai` and `pi-tui`. The manifest's **≥1.3.0**
+peer range is not a tested-version list. `pi --version` identifies the CLI
+executable, not the SDK used by the workspace checks or the extensions loaded in
+an existing session. See the [outer runner's documented trial](loop.md#phase-2-run-outside-a-pi-session)
+for separate installed-CLI evidence. These records do not establish Mahiro Pi
+compatibility on 1.9.1.
+
+On a future SDK bump, prioritize the host behavior this package uses:
+
+- [Pi 1.8.0](https://github.com/earendil-works/pi/releases/tag/v1.8.0) changed
+  `SessionManager.open(path)` so that without an explicit `sessionDir`, new,
+  forked and cloned sessions use the cwd's default directory instead of the
+  opened file's directory. Check restored-session and child ownership in the
+  native SDK fixtures with the candidate packages.
+- [Pi 1.9.0](https://github.com/earendil-works/pi/releases/tag/v1.9.0) moved much
+  of codemode discovery into `api()` and the host prompt. Check [native MCP
+  discovery and guarded dispatch](guards.md#native-mcp-registry-admission)
+  separately; discoverability is not permission.
+- Pi 1.9.1 adds a host-owned `model` prompt section that follows model switches.
+  Check that primary memory projection still composes correctly and the managed
+  writer still receives its isolated prompt. Do not infer either from a version
+  check or copy the parent prompt into the writer.
+
+The 1.8.0 release also changed the shell-spawn contract for SDK callers using
+`getShellConfig()` with Git Bash on Windows. Custom OpenRouter `models.json`
+entries for chat-completions images now use `openrouter-chat-images`;
+`openrouter-images` means the `/images` endpoint. Consult the linked release
+if you use either integration; neither change adds a Mahiro install step.
 
 ## Dependencies and checks
 

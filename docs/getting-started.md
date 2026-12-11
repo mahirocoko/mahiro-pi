@@ -4,12 +4,13 @@
 
 ## Requirements
 
-- Node ≥22.19.0, pnpm **10.33.0**, and Pi ≥1.3.0 (workspace-tested at 1.7.0).
+- Node ≥22.19.0, pnpm **10.33.0**, and a Pi CLI. The declared Pi peer minimum
+  is **1.3.0**; the workspace SDK baseline is **1.7.0**.
 - A canonical local checkout of this repository, not a symlinked alias.
 - Explicitly installed declared dependencies. The repository pins public
   permission-system **46.1.1** and subagents **26.0.2**, including its authored
-  patches; public Pi SDK/AI/TUI **1.7.0** are development dependencies.
-  These pins do not change the peer floor or select a profile cache-warming policy.
+  patches. The public Pi SDK/AI/TUI development pins are separate from the CLI.
+  They do not change the peer floor or select a profile cache-warming policy.
 - Your own Pi provider/auth setup, including an available exact physical model
   for the [managed writer](agents.md#managed-writer-route). Review provider access,
   cost and privacy intentionally. Local readiness is not provider execution.
@@ -51,6 +52,10 @@ pnpm install:profile --agent-dir /absolute/canonical/profile --preview
 pnpm install:profile --agent-dir /absolute/canonical/profile
 ```
 
+When you start Pi, select the same profile with
+`pi --agent-dir /absolute/canonical/profile` or `PI_CODING_AGENT_DIR`. The install
+flag alone does not change the default profile for later Pi launches.
+
 Standard installation explicitly selects the ordinary ABI2 memory engine in
 `<profile>/.mahiro-memory-engine.json`, separate from the closed memory-store
 configuration. An absent selection record retains ABI1 compatibility; explicit `off`
@@ -69,8 +74,8 @@ RTK defaults to `off` when no existing selection prevents it;
 explicit `off` remains off. Review [memory](agent-memory.md) and [RTK](rtk.md).
 
 Keep the checkout at that canonical path. Start Pi in the project where you want
-to work. Goal/Evidence/UX/Run derive project state without per-repository feature
-configuration. Existing sessions need an intentional fresh load; source
+to work. [Goals](workflows.md#goals) derive project state without per-repository
+feature configuration. Existing sessions need an intentional fresh load; source
 publication alone does not update their cached extensions.
 
 ## Check memory readiness
@@ -155,11 +160,12 @@ cancels here even if saving fails. See [usage controls and limits](status.md#usa
 
 ## Optional integrations
 
-The main manifest has 13 ordered resources: bootstrap, one Root guard, ten
-preserved features and the UI adapter. The worker-activity extension is separate.
-Configure it only when you explicitly want native child metadata, using Pi's
-public extension settings and the exact canonical resource. Do not load a second
-child manager or Web producer alongside it. See [Herdr integrations](integrations.md).
+The default manifest has 10 ordered resources: bootstrap, one Root guard,
+seven features and the rendering-only UI adapter. [Worker activity](integrations.md),
+[orchestrator](orchestrator.md) and [bounded loops](loop.md) are separate opt-ins.
+For native child metadata, use the exact canonical worker-activity resource in
+Pi's public extension settings. Do not load a second child manager or Web
+producer alongside it.
 
 For Web, explicitly configure its owner-private profile target once, then activate
 through an authorized fresh launch/reload. Every TUI session using that profile,
@@ -179,6 +185,18 @@ Optional reusable-skill copying belongs to the separate skill owner.
 See [bootstrap](bootstrap.md); source loading never provisions a profile.
 
 ## Upgrade safely
+
+Check which host your shell resolves with `command -v pi` and `pi --version`.
+For installations supported by Pi's self-updater, `pi update` updates the CLI;
+`pi update --extensions` is a different operation on registered Pi packages.
+Use the owning package manager for a managed binary. See
+[Pi's update commands](https://docs.pi.dev/latest/cli#update-pi-or-packages).
+A host-only update does not update this checkout, the lockfile, or the profile
+registration.
+For the current upstream comparison and verification boundary, see
+[Development](development.md#pi-cli-and-sdk-baseline).
+
+To upgrade Mahiro Pi itself:
 
 1. Read the target release notes and preserve existing local work.
 2. Update the canonical checkout using an ordinary fast-forward when possible;

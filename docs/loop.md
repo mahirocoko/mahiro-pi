@@ -146,9 +146,13 @@ pnpm loop:run --check "node --test test/loop-core.test.ts" -- Fix the failing lo
 pnpm loop:run --resume <run-id>
 ```
 
-Use Node 22.19 or newer and a compatible `pi` binary on `PATH`. Each new run
-requires at least one check and an objective after `--`. The new-run limits in
-the Phase 1 table also apply here. Use `--help` for the full flag list.
+Use Node 22.19 or newer and a compatible `pi` executable. The runner launches
+`pi` from `PATH` or the executable selected by `--pi-bin`, not the workspace SDK
+pin. The [v0.24.0 live trial](releases/0.24.0.md#verification) used Pi **1.8.0**
+for one successful iteration in a disposable repo; it did not cover Pi 1.9.1 or
+live resume. Each new run requires at least one check and an objective after
+`--`. The new-run limits in the Phase 1 table also apply here. Use `--help` for
+the full flag list.
 
 | Outer runner flag | Default and behavior |
 | --- | --- |

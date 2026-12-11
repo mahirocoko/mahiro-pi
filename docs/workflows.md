@@ -74,8 +74,8 @@ In interactive RPC (`hasUI`) such as T3 Code, the same bounded observation publi
 Active primary `Goal` state likewise mirrors onto the `mahiro-goal` RPC status line (with human-readable `/mh-goal summary`, while `/mh-goal status` retains JSON).
 The next agent run, navigation and shutdown expire the projection; generation,
 manager/session/cwd and observation ordering prevent stale callbacks from
-replacing or clearing a newer owner's projection. Task and staging widgets
-retain their own existing bounded owners.
+replacing or clearing a newer owner's projection. The [Todos panel](utilities.md#session-steps)
+retains its separate session-step owner.
 
 Integration owners can use `registerWorkflowSurface(pi, { id, label, open })` from
 `lib/workflow-hub.ts`; `open` must delegate an existing owner-authorized handler.

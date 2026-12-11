@@ -15,6 +15,7 @@ import {
 import { join } from 'node:path'
 import test from 'node:test'
 import { createMemoryStore, parseConfig, allowedPath, type MemoryConfig } from '../lib/agent-memory/store.ts'
+import { assertLosslessRetention } from '../lib/agent-memory/engine/schema.ts'
 import { buildMemoryPalace } from '../lib/agent-memory/retrieval.ts'
 import { digest } from '../lib/continuity/records.ts'
 
@@ -44,6 +45,16 @@ function fixture() {
     close: () => rmSync(dir, { recursive: true, force: true }),
   }
 }
+test('lossless retention refuses shrink only beyond 35% when protected headings are unchanged', () => {
+  const path = 'system/persona.md'
+  const heading = '## Persona\n'
+  const file = (length: number) => ({ [path]: { text: heading + 'x'.repeat(length - heading.length) } })
+  const base = file(200)
+  assert.doesNotThrow(() => assertLosslessRetention(base, file(150), [path]))
+  assert.doesNotThrow(() => assertLosslessRetention(base, file(130), [path]))
+  assert.throws(() => assertLosslessRetention(base, file(129), [path]), /shrank by >35%/)
+})
+
 test('primary shared authority is explicit; retained v1 views/conflicts stay scoped and cannot be promoted by omission or worker arguments', () => {
   const f = fixture()
   try {
@@ -693,7 +704,7 @@ test('tiered v2 schema, surgical patch/append, lossless retention guard, directo
       ),
     )
 
-    // Lossless retention guard blocks >15% shrink or >2 dropped bullet/heading lines on system/** unless allowShrink=true
+    // An unarchived edit that removes existing section headings or shrinks the protected file substantially is refused.
     const vGrow = f.store.createView('project')
     const ov = f.store.read(vGrow, 'projects/project/system/overview.md')
     f.store.edit(

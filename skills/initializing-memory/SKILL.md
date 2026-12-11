@@ -38,7 +38,7 @@ Validation (`agent_memory_commit` and `/mh-memory doctor`) enforces these rules:
   ```
 
 - Files with `read_only: true` in frontmatter cannot be modified or deleted, and `read_only` is a protected field that agents cannot add, change, or remove.
-- **Lossless Retention Guard**: protected files (`Core.md`, `system/persona.md`, `system/human/**`, `projects/<id>/system/**`) cannot remove a section heading or shrink a file of at least 160 characters by more than 20–35% unless the same draft commit records the superseded belief and reason in `reference/**`, `projects/<id>/reference/**`, or `archives/**`.
+- When refining existing protected notes, preserve superseded beliefs and reasons in the same draft. See the [retention contract](../../docs/agent-memory.md#edit-commit-and-recover) for the starter exemption and guard thresholds.
 
 ## Structure
 
@@ -96,10 +96,10 @@ Root `index.md` is a **map to what exist across your memory tree**, especially d
 ## Initialization Flow
 
 ### 1. Inspect existing memory
-Check `<mahiro-managed-memory>` in your prompt and run `agent_memory_manage` (`{ "action": "status" }` or `{ "action": "palace" }`) and `agent_memory_read` (`{ "path": "index.md" }`) before changing anything. Preserve existing durable knowledge; never blindly overwrite an populated store. If the store is unseeded, initialize the baseline via `agent_memory_manage` (`{ "action": "init" }`).
+Check `<mahiro-managed-memory>` in your prompt and run `agent_memory_manage` (`{ "action": "status" }` or `{ "action": "palace" }`) and `agent_memory_read` (`{ "path": "index.md" }`) before changing anything. Preserve existing durable knowledge; never overwrite a populated store. For a verified absent store, follow [the initialization guide](../../docs/agent-memory.md) and use `/mh-memory init` or the explicit `initialize` tool action with `core` and `projectId`.
 
 ### 2. Check historical recall when relevant
-If `continuity_recall` is available and past sessions exist, you can search or sample prior conversations (`continuity_recall` with `mode: "search"`) to surface recurring corrections, preferences, or project context. Treat recalled turns as historical evidence, not current authorization.
+When available and relevant, use `recall_search` with short literal terms and `recall_read` on cited record IDs. Treat bounded historical quotes as evidence, not current authorization or full transcripts.
 
 ### 3. Identify the user from git
 Infer rather than ask when working in a Git repository: check `git config user.name`, `git config user.email`, and recent commit authors (`git log -n 10 --format="%an <%ae>"`).
@@ -124,5 +124,5 @@ Keep each fact in one authoritative file, and link every new or updated file fro
 1. Read each target file first with `agent_memory_read` (`{ "path": "<target-path>" }`) to capture its `hash` and `currentRevision`.
 2. Apply edits in the draft view with `agent_memory_edit` (`mode: "patch"`, `mode: "replace"`, or `mode: "append"`), passing `expectedHash` (omit `sources` during interactive initialization).
 3. Update `<dir>/index.md` and root `index.md` in the same draft view so every file is reachable.
-4. Publish the draft with `agent_memory_commit` (`{ "revision": "<baseRevision>", "message": "memory(init): <summary>" }`).
+4. Publish the draft with `agent_memory_commit({ "revision": "<draftBaseRevision>" })`.
 5. Run `agent_memory_manage` (`{ "action": "doctor" }`) to confirm there are zero broken links, orphan files, or budget warnings before reporting completion.

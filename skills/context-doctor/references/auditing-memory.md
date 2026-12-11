@@ -24,9 +24,9 @@ and `{ "action": "status" }`), then inspect relevant file contents and links via
 
 Use bounded inventories and targeted reads (`agent_memory_read`) for large stores;
 expand coverage when the requested audit needs it. State which directories and
-checks were covered. Conversation history (`continuity_recall`) can help resolve
-a stale fact or explain a retrieval failure, but is not a prerequisite for
-reporting structural defects.
+checks were covered. Historical quotes from `recall_search` and `recall_read`
+can help resolve a stale fact or explain a retrieval failure, but are not needed
+to report structural defects.
 
 Respect the Tiered v2 layout:
 
@@ -51,13 +51,12 @@ Use the root-bound memory-editing workflow (`agent_memory_read` → `agent_memor
 2. Fix stale facts at their source, consolidate fragmented files into their
    canonical owner, resolve contradictions and redundant content, and repair
    broken `[[...]]` discovery links in `<dir>/index.md` and root `index.md`.
-3. Respect the **Lossless Retention Guard**: protected files (`Core.md`,
-   `system/persona.md`, `system/human/**`, `projects/<id>/system/**`) cannot
-   remove a section heading or shrink a file of at least 160 characters by more
-   than 20–35% unless the same draft commit records the superseded belief and
-   reason in `reference/**`, `projects/<id>/reference/**`, or `archives/**` (or
-   `allowShrink: true` is explicitly justified).
-4. Commit with `agent_memory_commit`, citing the supporting session IDs or files
-   in `sources` and `message`. If there are no supported fixes, make no commit.
-5. After a repair, re-run `agent_memory_manage` (`{ "action": "doctor" }`) to
-   confirm `healthy: true` and verify any affected links or indexes.
+3. Preserve superseded beliefs and their reasons in a reference or archive in
+   the same draft. Follow the [retention contract](../../../docs/agent-memory.md#edit-commit-and-recover)
+   for protected headings, shrink thresholds and exemptions.
+4. Publish with `agent_memory_commit({ "revision": "<draftBaseRevision>" })`.
+   Use `sources` only on `agent_memory_edit` for observed episode IDs during
+   background reflection, not as commit arguments or as free-form citations.
+   If there are no supported fixes, make no commit.
+5. Re-read the committed revision and use `agent_memory_manage({ "action": "doctor" })`
+   to check the affected findings. Report unrelated or uninspected findings separately.

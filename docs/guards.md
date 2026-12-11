@@ -91,6 +91,20 @@ permission plane. Normal PSS decisions still apply to built-ins, tasks, recall,
 memory, subagents, other extensions and native MCP. A tool-looking name does not
 create a registration or bypass the host's own dispatch semantics.
 
+On Pi 1.9 and later, use native `/mcp` to inspect connection and exposure, and
+[codemode `api()`](https://docs.pi.dev/latest/codemode#find-tools) to find callable
+tools by namespace. With the default `codemode.inlineBudget: 0`, Pi does not
+inline the usual tool signatures; tools with codemode exposure can be callable
+through scripts without appearing as direct tools. Check connection, exposure
+and PSS separately. Do not switch to `direct` or loosen policy just to make a
+tool visible.
+
+Pi 1.8 added the editor schema for `mcp.json` and support for the stateless
+MCP `2026-07-28` protocol. Use [Pi's MCP configuration guide](https://docs.pi.dev/latest/mcp#configure-servers)
+for the schema and protocol setting; existing servers do not require a switch.
+Pi 1.9.1 also bounds native stdio MCP shutdown when a wrapper leaves output
+open; this is a host fix, not a Mahiro guard or permission change.
+
 ### Owner-installed child controls
 
 The native parent service still owns child-manager identity and creator-installed

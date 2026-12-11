@@ -7,7 +7,10 @@ terminal presentation, private maintained knowledge, opt-in RTK command filterin
 and explicit workflow tools. Pi keeps ownership of models, authentication,
 native tools and subagent lifecycle.
 
-**v0.24.0 · Pi ≥1.3.0 · Node ≥22.19.0 · pnpm 10.33.0**
+**v0.24.0 · Pi peer ≥1.3.0 · Node ≥22.19.0 · pnpm 10.33.0**
+
+[Pi CLI and SDK baseline](docs/development.md#pi-cli-and-sdk-baseline) —
+upstream release, workspace pins and what has been verified.
 
 [Install and upgrade](docs/getting-started.md) · [Documentation](docs/README.md) ·
 [Source releases](https://github.com/mahirocoko/mahiro-pi/releases) ·
@@ -64,6 +67,7 @@ profile selection, restriction failures and upgrades.
 | [Guards and permissions](docs/guards.md) | One Root guard, public permission resolution, final-argument checks and filtered configuration helpers |
 | [Project skill-learning pilot](docs/skill-learning.md) | Opt-in verifier-gated project skills across repos and Git worktrees, with profile-wide defaults, turn signals, load telemetry, rollback and a read-only Palace view |
 | [Workflow tools](docs/workflows.md) | Readable tool cards, owner-delegating inspector and Goals |
+| [Bounded loops](docs/loop.md) | Opt-in `/mh-loop` and standalone `pnpm loop:run` with independent read-only verification |
 | [Utilities](docs/utilities.md) | Naturally chosen multi-step tracking, branch-local steps, `/mh` control center, persistence advisory and `/mh-yolo` |
 | [Integrations](docs/integrations.md) | Optional parent-scoped Herdr worker counts and private Web receipts enabled by one-time profile setup |
 | [Identity assets](docs/identity-assets.md) | Human-selected black-cat mark, production mascot poses, fixed-size exports and usage boundaries |
@@ -104,7 +108,7 @@ The native `/settings` → Quiet startup → `header` setting persists independe
 
 This package remains `private: true` and `UNLICENSED`. GitHub source releases
 are not npm publication or a license grant. See [third-party notices](THIRD_PARTY_NOTICES.md)
-for palette attribution and [v0.12.7 source release notes](docs/releases/0.12.7.md) for the dated
-source scope and verification boundaries; current contracts live in the guides above.
+for palette attribution and the [release records](docs/README.md#develop-and-release)
+for dated source scope and verification; current contracts live in the guides above.
 Existing memory retains bounded [policy interruption recovery and retained-evidence limits](docs/agent-memory.md#policy-interruption-limit).
 Source publication does not install or activate memory in an existing profile.

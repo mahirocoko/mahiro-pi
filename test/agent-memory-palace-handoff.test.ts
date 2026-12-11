@@ -448,7 +448,7 @@ test('Palace archive scope recognizes canonical shared and cross-project migrati
     assert.equal(palaceScopedPath(path, 'project'), true)
 })
 
-test('installed Palace HTML boundary does not import the disconnected local service', () => {
+test('installed Palace HTML boundary does not depend on the retired local-service path', () => {
   for (const path of [
     '../lib/agent-memory/experimental-runtime.ts',
     '../lib/agent-memory/experimental-palace.ts',

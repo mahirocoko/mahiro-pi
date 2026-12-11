@@ -38,7 +38,7 @@ and preserve protected `read_only` fields and files.
 Do not store raw transcripts or the entire investigation in core memory.
 
 Use the root-bound `agent_memory_*` tools (`agent_memory_manage`, `agent_memory_read`,
-`agent_memory_edit`, `agent_memory_commit`) and `continuity_recall`. Do not inspect
+`agent_memory_edit`, `agent_memory_commit`) and `recall_search` / `recall_read`. Do not inspect
 credential files or print secrets. Keep diagnostic scratch artifacts out of
 maintained memory commits.
 

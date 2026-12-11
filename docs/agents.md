@@ -31,7 +31,10 @@ These are authored role contracts, not authority to borrow credentials or fall
 back to another provider. The reflector and writer follow the current primary model at dispatch; git-commit
 retains its fixed source route. They use your configured Pi authentication profile;
 each role's route availability is a separate prerequisite when you use it.
-Unrelated local roles are preserved.
+Subscription options such as [Google AI Ultra](https://docs.pi.dev/latest/subscriptions#google-ai-ultra-plan)
+(Pi 1.9.0) and [Radius membership](https://earendil.com/posts/radius/) (Pi 1.9.1)
+belong to the host. A Pi upgrade does not authorize a sign-in, a paid plan, or
+changes to a Mahiro role's configured route. Unrelated local roles are preserved.
 
 `install:profile` or reviewed bootstrap explicitly registers the three bodies
 beneath `<profile>/agents/`. Missing files are created; identical files are no-op.

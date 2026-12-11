@@ -90,7 +90,7 @@ When a core memory file is long or the total is near its budget ceiling:
 
 1. Delete stale, duplicated, or rederivable content.
 2. Move subject detail into deferred memory (`reference/**` or `projects/<id>/reference/**`) and leave a one-line `[[reference/...]]` pointer in `index.md` and `<dir>/index.md`.
-3. Respect the **Lossless Retention Guard**: protected files (`Core.md`, `system/persona.md`, `system/human/**`, `projects/<id>/system/**`) cannot remove a section heading or shrink a file of at least 160 characters by more than 20–35% unless the same draft commit records the superseded belief and reason in `reference/**`, `projects/<id>/reference/**`, or `archives/**` (or `allowShrink: true` is explicitly justified).
+3. Preserve superseded beliefs and reasons in a reference or archive in the same draft. Follow the [retention contract](../../docs/agent-memory.md#edit-commit-and-recover): the mechanical shrink threshold and the earlier curation threshold are different.
 
 ## Commit memory changes
 
