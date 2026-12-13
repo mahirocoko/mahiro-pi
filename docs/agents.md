@@ -29,10 +29,24 @@ so late discovery is picked up without a reload. Standalone Pi and Pi child
 sessions keep their normal loadouts. The Subagents package remains registered,
 including its service used by managed memory. Permissions do not change.
 
-Native-first advice applies only where native delegation is exposed. In T3 Main,
-follow T3 Code's instructions for authorized delegation, including checking
-capabilities before the first dispatch. An unavailable T3 provider or model is
-not permission to fall back or substitute another route.
+Native-first advice applies only where native delegation is exposed. T3 Code's
+host instructions take priority. The default T3 Pi Main (GPT-6.3 Astra, medium)
+handles small fixes itself. These are guidance defaults, not profile settings.
+
+When authorized delegation is warranted, check `orchestrator_capabilities` as
+directed by the host, honor explicit overrides, and set
+`target.providerInstanceId` to `pi` with an explicit `target.model` and
+`target.options.thinking` in `delegate_task`:
+
+| Model | Thinking and task |
+| --- | --- |
+| `openai-codex/gpt-6.2-sol` | `medium` for implementation; `high` for complex implementation or high-risk review |
+| `openai-codex/gpt-6.1-terra` | `medium` for exploration; `high` for routine review |
+| `openai-codex/gpt-6.3-astra` | `high` only for hard unresolved decisions |
+
+Report unavailable routes without silently falling back. Main can independently
+verify delegated edits; use a separate reviewer for code Main wrote. These routes
+do not replace locked native roles or change the [commit skill](#commit-skill).
 
 ## Package roles
 

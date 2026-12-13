@@ -72,10 +72,25 @@ test('only current Pi Main with both active T3 tools suppresses native delegatio
     assert.equal(writes, 1)
     assert.ok(native.every((name) => registered.some((tool) => tool.name === name)))
     assert.equal(primary.sections.t3_code_orchestration, 'Host routing rules')
-    assert.match(primary.sections.mahiro_t3_delegation, /Native-first guidance applies only/)
+    const guidance = primary.sections.mahiro_t3_delegation
+    for (const expected of [
+      'host instructions take priority',
+      'GPT-6.3 Astra, medium) handles small fixes itself',
+      'check orchestrator_capabilities',
+      'honor explicit overrides',
+      'target.providerInstanceId: pi',
+      'explicit target.model and target.options.thinking',
+      'openai-codex/gpt-6.2-sol: medium for implementation; high for complex implementation or high-risk review',
+      'openai-codex/gpt-6.1-terra: medium for exploration; high for routine review',
+      'openai-codex/gpt-6.3-astra: high only for hard unresolved decisions',
+      'without silently falling back',
+      'Main can independently verify delegated edits; use a separate reviewer for code Main wrote',
+    ]) {
+      assert.ok(guidance.includes(expected), `missing T3 guidance: ${expected}`)
+    }
     assert.ok(primary.forceSystemPrompt?.startsWith('Host routing rules\nExisting projected context\n\n'))
-    assert.ok(primary.forceSystemPrompt?.includes(primary.sections.mahiro_t3_delegation))
-    run()
+    assert.ok(primary.forceSystemPrompt?.includes(guidance))
+    assert.equal(run().sections.mahiro_t3_delegation, guidance)
     assert.equal(writes, 1, 'repeated prompts do not rewrite the tool selection')
 
     active = active.filter((name) => name !== capabilities)

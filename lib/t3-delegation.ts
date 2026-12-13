@@ -5,8 +5,15 @@ import type { KernelRegistry } from './kernel/types.ts'
 const nativeDelegationTools = new Set(['subagent', 'get_subagent_result', 'steer_subagent'])
 const t3DelegationTools = ['mcp__t3-code__delegate_task', 'mcp__t3-code__orchestrator_capabilities']
 const section = 'mahiro_t3_delegation'
-const guidance =
-  'Native-first guidance applies only when the native delegation tools are exposed. In this T3 Main session they are not exposed: for authorized delegation, use T3 Code’s orchestrator_capabilities and delegate_task as directed by the host. Follow the host’s instructions for route selection, errors and fallback; this does not authorize delegation or replace an exact native role.'
+const guidance = [
+  'Native-first guidance applies only when native delegation tools are exposed. In T3 Main, host instructions take priority; this guidance grants no authority and does not replace exact native roles.',
+  'The default T3 Pi Main (GPT-6.3 Astra, medium) handles small fixes itself.',
+  'When authorized delegation is warranted, check orchestrator_capabilities as directed by the host, honor explicit overrides, and use delegate_task with target.providerInstanceId: pi and explicit target.model and target.options.thinking:',
+  '- openai-codex/gpt-6.2-sol: medium for implementation; high for complex implementation or high-risk review.',
+  '- openai-codex/gpt-6.1-terra: medium for exploration; high for routine review.',
+  '- openai-codex/gpt-6.3-astra: high only for hard unresolved decisions.',
+  'Report unavailable routes without silently falling back. Main can independently verify delegated edits; use a separate reviewer for code Main wrote.',
+].join('\n')
 
 export function registerT3Delegation(pi: ExtensionAPI) {
   const suppressed = new WeakMap<ExtensionContext['sessionManager'], Set<string>>()
