@@ -19,6 +19,21 @@ bounded follow-ups without adopting them automatically. Cross-agent symlinks
 (`.agents/skills/git-commit` and `.claude/skills/git-commit` -> `skills/git-commit`)
 share the commit skill across T3 providers while keeping `skills/` as the single source owner.
 
+## Delegation in T3 Code
+
+In a current Pi primary session, Mahiro Pi checks for both active T3 Code tools:
+`mcp__t3-code__orchestrator_capabilities` and `mcp__t3-code__delegate_task`.
+Once both are available, it removes only `subagent`, `get_subagent_result`, and
+`steer_subagent` from the active tool set. The check runs before each agent run,
+so late discovery is picked up without a reload. Standalone Pi and Pi child
+sessions keep their normal loadouts. The Subagents package remains registered,
+including its service used by managed memory. Permissions do not change.
+
+Native-first advice applies only where native delegation is exposed. In T3 Main,
+follow T3 Code's instructions for authorized delegation, including checking
+capabilities before the first dispatch. An unavailable T3 provider or model is
+not permission to fall back or substitute another route.
+
 ## Package roles
 
 | Role | Route and limits | Responsibility |
@@ -159,6 +174,11 @@ The [native commit skill](../skills/git-commit/SKILL.md) dispatches the approved
 role for an exact path/diff scope. Loading, discussing or editing the skill is
 **not authorization to commit**. Commits require an explicit request and scope;
 push, amend, release and destructive Git need their own approval.
+
+Use the installed `git-commit` role when Pi's `subagent` tool is available.
+When T3 Main hides that tool, Main may follow the same skill's manual commit
+sequence within the explicitly approved scope. Do not substitute `delegate_task`
+for the native role or switch executors after a denied commit attempt.
 
 Execution policy belongs to Root/public PSS, not role prompts. Primary workflow
 or RTK control never transfers a grant to a child. See [permissions](guards.md)
