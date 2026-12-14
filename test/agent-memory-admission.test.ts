@@ -201,20 +201,40 @@ test('turn unwind never removes a replaced foreign directory even on abort', asy
 test('registration in flight cannot race past barrier enumeration', async () => {
   const f = fixture()
   try {
+    // Bootstrap before racing. Either serialized turn can win on an existing inventory.
+    const incumbent = createMemoryAdmission(f.root, f.context, async () => {})
+    await incumbent.run(async () => {})
     const participant = createMemoryAdmission(f.root, f.context, async () => {})
     let continuation = false
-    const registered = participant.run(async () => {
-      continuation = true
-    })
-    // An overlapping process/turn is refused, never treated as an empty inventory.
-    const attempted = beginMemoryBarrier(f.root, f.context, target).catch((error: Error) => error)
-    await registered
-    const result = await attempted
-    const barrier = result instanceof Error ? await beginMemoryBarrier(f.root, f.context, target) : result
-    if (result instanceof Error) assert.match(result.message, /busy|ENOENT/)
+    const [registration, publication] = await Promise.allSettled([
+      participant.run(async () => {
+        continuation = true
+      }),
+      beginMemoryBarrier(f.root, f.context, target),
+    ])
+    let barrier: Awaited<ReturnType<typeof beginMemoryBarrier>>
+    let expectedParticipants = 2
+    if (publication.status === 'rejected') {
+      assert.match(String(publication.reason), /admission turn busy/)
+      assert.equal(registration.status, 'fulfilled')
+      barrier = await beginMemoryBarrier(f.root, f.context, target)
+    } else {
+      barrier = publication.value
+      if (registration.status === 'rejected') {
+        const reason = String(registration.reason)
+        assert.match(reason, /admission (?:turn busy|barrier or participant capacity|epoch\/barrier retired)/)
+        if (!reason.includes('epoch/barrier retired')) expectedParticipants = 1
+      }
+    }
+    assert.equal(continuation, registration.status === 'fulfilled')
     await joinMemoryBarrier(f.root, f.context, barrier)
-    assert.equal(continuation, true)
-    assert.throws(() => participant.assertCurrent(), /retired/)
+    const state = JSON.parse(readFileSync(f.path, 'utf8'))
+    assert.deepEqual(
+      state.participants.map(({ acknowledgement }: { acknowledgement: string }) => acknowledgement),
+      Array(expectedParticipants).fill(barrier.id),
+    )
+    assert.throws(() => incumbent.assertCurrent(), /retired/)
+    if (expectedParticipants === 2) assert.throws(() => participant.assertCurrent(), /retired/)
   } finally {
     f.close()
   }

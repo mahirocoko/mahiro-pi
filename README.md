@@ -7,7 +7,7 @@ terminal presentation, private maintained knowledge, opt-in RTK command filterin
 and explicit workflow tools. Pi keeps ownership of models, authentication,
 native tools and subagent lifecycle.
 
-**v0.24.0 · Pi peer ≥1.3.0 · Node ≥22.19.0 · pnpm 10.33.0**
+**v0.25.0 · Pi peer ≥1.3.0 · Node ≥22.19.0 · pnpm 10.33.0**
 
 [Pi CLI and SDK baseline](docs/development.md#pi-cli-and-sdk-baseline) —
 upstream release, workspace pins and what has been verified.
@@ -65,7 +65,7 @@ profile selection, restriction failures and upgrades.
 | [Memory and recall](docs/agent-memory.md) | Private Markdown/Git knowledge, scoped drafts, bounded lexical retrieval and separately screened historical quotations |
 | [Letta memory roadmap](docs/letta-parity-roadmap.md) | Direct current-upstream implementation plan; historical scores and proof ladders are not work drivers |
 | [Guards and permissions](docs/guards.md) | One Root guard, public permission resolution, final-argument checks and filtered configuration helpers |
-| [Project skill-learning pilot](docs/skill-learning.md) | Opt-in verifier-gated project skills across repos and Git worktrees, with profile-wide defaults, turn signals, load telemetry, rollback and a read-only Palace view |
+| [Project skill learning](docs/skill-learning.md) | Opt-in automatic learning for short checks and reviewed revisions across repos and Git worktrees, with profile-wide defaults, turn signals, load telemetry, rollback and a read-only Palace view |
 | [Workflow tools](docs/workflows.md) | Readable tool cards, owner-delegating inspector and Goals |
 | [Bounded loops](docs/loop.md) | Opt-in `/mh-loop` and standalone `pnpm loop:run` with independent read-only verification |
 | [Utilities](docs/utilities.md) | Naturally chosen multi-step tracking, branch-local steps, `/mh` control center, persistence advisory and `/mh-yolo` |

@@ -2,31 +2,32 @@
 
 [← Documentation](README.md) · [Agents and skills](agents.md) · [Permissions](guards.md)
 
-Project skill learning starts off. It stores verified Markdown-only procedures
-per enrolled Git repository (and its linked Git worktrees) using Pi's existing
-`subagent` and `get_subagent_result` routes. It remains separate from maintained
-memory (`~/.pi/agent/memory`), adds no mailbox, and installs no tools in
-children.
+Project skill learning starts off. It stores Markdown-only procedures per
+eligible Git repository and its linked worktrees. Explicit `automatic` mode can
+publish narrowly scoped inspection and checking procedures without a native
+verifier. Manual and higher-impact changes use exact native review. T3 Main can
+request and collect its tracked review through `mh_skill_learning` without
+reactivating native delegation tools. Learning is separate from maintained
+memory (`~/.pi/agent/memory`) and authored skills; it adds no mailbox or child tool.
 
 ## Enable profile-wide or per project
 
-From an installed checkout with the pinned, patched Subagents dependency, you
-can turn skill learning on **across the whole profile** (every trusted Git
+From an installed checkout, you can turn skill learning on **across the whole profile** (every trusted Git
 repository and its linked worktrees automatically participate while keeping an
 isolated per-repository catalog created lazily on the first write) or enroll and
 override individual repositories:
 
 ```sh
-# Profile-wide defaults (Option A: profile enable + mode, per-project skill catalogs)
-node scripts/cli/skill-learning.mjs profile /canonical/profile enable [--mode off|ask|verify-auto]
+# Profile-wide defaults, isolated project catalogs
+node scripts/cli/skill-learning.mjs profile /canonical/profile enable [--mode off|ask|verify-auto|automatic]
 node scripts/cli/skill-learning.mjs profile /canonical/profile status
 node scripts/cli/skill-learning.mjs profile /canonical/profile mode verify-auto
 node scripts/cli/skill-learning.mjs profile /canonical/profile disable
 
 # Per-project enrollment, override, or opt-out
-node scripts/cli/skill-learning.mjs enable /canonical/profile /canonical/project [--mode off|ask|verify-auto]
+node scripts/cli/skill-learning.mjs enable /canonical/profile /canonical/project [--mode off|ask|verify-auto|automatic]
 node scripts/cli/skill-learning.mjs status /canonical/profile /canonical/project
-node scripts/cli/skill-learning.mjs mode /canonical/profile /canonical/project verify-auto
+node scripts/cli/skill-learning.mjs mode /canonical/profile /canonical/project automatic
 ```
 
 Pass the exact main checkout root of each trusted Git repository when explicitly
@@ -46,9 +47,9 @@ run `mh_skill_learning` with `action: status`, or use `/mh-skills`:
   reviews/signals, and load telemetry.
 - `/mh-skills signals` — inspect detected `correction`, `technique`, and
   `outdated_skill` hints queued from settled turns.
-- `/mh-skills mode [off|ask|verify-auto]` — read or override this repository's
-  learning mode (`ask` is default when omitted).
-- `/mh-skills profile [on|off|ask|verify-auto]` — read or update the
+- `/mh-skills mode [off|ask|verify-auto|automatic]` — read or override this
+  repository's learning mode (`ask` is default when omitted).
+- `/mh-skills profile [on|off|ask|verify-auto|automatic]` — read or update the
   profile-wide defaults (`enabled` + default mode) directly from an authorized
   primary session.
 - In interactive Pi TUI (`tui`) and RPC (`rpc` / T3 Code) sessions with `hasUI`,
@@ -62,15 +63,18 @@ run `mh_skill_learning` with `action: status`, or use `/mh-skills`:
 Before relying on unattended learning, check the existing PSS policy for the
 project:
 
-- Main needs an effective `allow` for `mh_skill_learning`, native dispatch and
-  collection, and directional read/write access for `preferences/agent-skill-learning`
-  (the scope record, catalog, revisions, locks, telemetry, dismissed signals, and
-  sibling staging files). The default profile installer does not add these
-  grants. A missing or non-allowed tool does not advertise learning.
-- Existing `implementer` and `verifier` roles need their exact configured models.
-  Recipients (`implementer`, `verifier`, and optionally `main`) need `skill` and
-  `read` access for selected revisions, including the directional rules for the
-  profile path outside the project. They do not need write access to that store.
+- Main needs an effective `allow` for `mh_skill_learning` and directional access
+  to `preferences/agent-skill-learning` (read for the scope, and applicable read
+  or read/write for the catalog, revisions, locks, telemetry, dismissed signals,
+  and staging files). The default profile installer does not add these grants.
+- Exact review also needs the pinned, patched Subagents package, the exact
+  `verifier` role and its configured model, and PSS admission for its dispatch
+  and collection (`subagent`, `get_subagent_result`). Implementer-backed reviews
+  also require the exact `implementer` route. The low-risk automatic lane does
+  not require these roles, tools, rights, or the native service.
+- Recipients need `skill`, `read`, and directional read access to selected
+  revisions in the profile outside the project. Discovery does not require
+  write access.
 
 An unresolved path approval or explicit denial blocks unattended learning or
 discovery. Enabling skill learning does not edit permissions; do not add a
@@ -79,10 +83,10 @@ blanket allow to make a trial pass.
 ## Operations and verification gates
 
 Up to **32 active skills** (and 256 historical changes) are supported per enrolled
-project, with up to **4,800** Markdown body characters per skill. Every mutation
+project, with up to **4,800** Markdown body characters per skill. Online proposals
 must pass bounded plain-Markdown safety filters (no secrets, URLs, home/absolute
-paths, executable code fences, or authority directives) and an **independent
-exact-role native `verifier` review** before `publish` can activate it:
+paths, executable code fences, or authority directives). These manual routes
+require an **independent exact-role native `verifier` review** before `publish`:
 
 1. **Specialist result (`review`)**: After collecting an exact-role `implementer`
    report via `get_subagent_result`, Main submits a candidate for `create`,
@@ -97,11 +101,17 @@ exact-role native `verifier` review** before `publish` can activate it:
    `rationale`, and optional `signalId`). Non-ASCII / shrink protection (`revisionKeepsSkill`, inspired by
    OpenBot) rejects accidental truncation (>25% loss on `update`, >5% on `extend`,
    or dropped non-ASCII characters such as Thai instructions) unless
-   `allowShrink: true` is explicitly supplied.
-4. **Live prompt synchronization**: Active skills that include `main` are
-   attached to Main's system prompt via `before_agent_start` on the next turn
-   without requiring a session restart; superseded, deprecated, or revoked
-   revisions are pruned automatically from both Main and specialist prompts.
+   `allowShrink: true` is explicitly supplied. Automatic proposals cannot request
+   this override or change the recipient roles of a revision.
+4. **Staged split (`review_main_split`)**: Give the new `slug`, `sourceSlug`, exact
+   active `sourceExpected`, `description`, `rationale`, and an exact excerpt
+   (`instructions`, on whole-line boundaries) from the learned skill. Review
+   and publish the extraction first. It inherits the source's active roles;
+   publication rechecks both the source revision and its role set under the
+   catalog lock and leaves the source active and unchanged. Then use a separate
+   `review_main_revision` to remove the now duplicated steps from the source.
+   Check that the extracted skill is active before proposing that second change.
+   Immutable revisions remain available for rollback. This does not split authored skills.
 5. **Deprecation (`review_deprecate`) and rollback (`review_rollback`)**: Unused
    or outdated skills can be retired from active prompt discovery via
    verifier-gated `review_deprecate` while keeping immutable revision files on
@@ -109,11 +119,94 @@ exact-role native `verifier` review** before `publish` can activate it:
    verifier-gated `review_rollback`, while restoring a deprecated skill or
    performing offline rollback uses the operator CLI (`scripts/cli/skill-learning.mjs rollback`).
 
+For a manual review, call `mh_skill_learning { action: "publish", reviewer: "…" }`
+with the ID returned by the review. It collects only that exact, tracked native
+verifier from the same session and project. A running review returns `reviewing`;
+wait for completion rather than repeatedly calling `publish`. No verifier text
+or arbitrary native result is returned through the skill tool. Existing
+`get_subagent_result` collection still works in standalone Pi; the `review`
+action that cites an implementer report continues to require that report's
+native collection. Main proposals do not require an implementer report.
+
+## Automatic learning
+
+Choose `automatic` explicitly. Upgrading, enrolling with defaults, and existing
+`verify-auto` settings do **not** select it. After an eligible, normally settled
+primary run, Pi can make one bounded no-tool request to
+`openai-codex/gpt-6.2-sol` at `medium` reasoning via its model registry. It does
+not inherit Main's model or fall back to another model. The request (and any
+subsequent native review) can consume model usage.
+
+- **Evidence:** Main may use `record_evidence` after successful tool work or an
+  explicit procedural correction. It supplies a short generalized `method` and
+  observed `outcome`, and may paraphrase an actual `correction` in English or
+  Thai (one note per run, up to 240 characters per field). This covers first-use
+  techniques and work beyond the recognized local checks. Main's note is an
+  attestation, not a second test. Recognized checks can also provide bounded
+  operation and result categories without a note. Thin, routine or unsupported
+  evidence should yield no proposal.
+- **Privacy:** The reflection gets only the validated note, bounded check
+  categories, correction/load indicators, and authorized learned-skill
+  context. The extension does not copy raw prompts, assistant messages,
+  transcript history, arbitrary output, tool arguments, other file contents,
+  or maintained memory into the side call. Do not put such data in a note;
+  note tool calls are visible in the originating Pi session. Only the accepted
+  Markdown and ordinary catalog metadata are persisted in the catalog.
+- **Without review:** A new, short plain inspection/check procedure, or a
+  strictly append-only extension in the same form (unchanged description,
+  previous steps and roles), can publish directly. The regular PSS path checks,
+  primary-session and branch fences, catalog lock, and revision compare-and-swap
+  still apply. Automatic proposals cannot pick new roles, replace retained
+  history, bypass shrink limits, or add privileged or destructive instructions.
+- **With review:** Other admissible proposals, including ambiguous or combined
+  steps, in-place rewrites, and deprecation, still need an exact independent
+  native `verifier` with the required permissions. T3 delegation does not substitute
+  for it. Splits and rollbacks are explicit operations. Missing model/reviewer/authority,
+  abort, stale catalog or invalid evidence leaves the catalog unchanged. An accepted
+  change can become active without another Main turn.
+- **Diagnostics:** `mh_skill_learning` with `action: "signals"` returns
+  `lastAutomatic` (`null` before an eligible attempt), also shown by
+  `/mh-skills signals`. `no-proposal` means the model explicitly returned JSON
+  `null`; it is not `invalid-response`, `model-unavailable`, or `provider-error`.
+  The status also distinguishes an ineligible catalog or proposal, interruption,
+  staleness, and review pending, rejected, or failed. `publication-refused`
+  includes catalog conflicts and write checks; `published` and `deprecated`
+  report completed changes. The extension keeps just the latest status in memory
+  for this session and project; changing branches or closing the session clears
+  it. Normal Pi transcripts can retain tool replies, but the diagnostic adds no
+  proposal, evidence text, reviewer identity, or error detail. In a TUI, use the
+  slash command to inspect a running attempt without starting a new Main turn,
+  which can make the reflection stale.
+
+The semantic review, preference for revision, and retention guard follow
+[OpenBot's skill review and writer at `8a75b9bd0`](https://github.com/nightly-labs/openbot/tree/8a75b9bd0/src/backend/agent).
+As with Letta reflection, a reusable workflow is distinct from a fact or durable
+preference. Existing maintained `procedures/` keep their owner and contents;
+there is no migration or automatic comparison against private memory. If a
+procedure already has a canonical owner, do not create a parallel learned copy.
+
+## Discovery and use
+
+Authorized Main and native specialists discover eligible skills by name and
+description, then read the selected immutable revision when relevant. On the
+next turn and in fresh sessions, prompt discovery drops superseded, deprecated,
+or denied selections. `off` stops learning but preserves this discovery; disable
+enrollment to suspend fresh discovery as well.
+
+When T3 delegation is active, a local Pi implementation/review/test dispatch
+with an explicit `pi` target can receive up to three task-matched summaries for
+its corresponding role. Both Main and the intended role must have read access.
+Only the slug and description are appended: no body, revision path, session
+transcript or maintained memory, and no access grant. Other providers, explicit
+cross-project or cross-environment targets and unrelated briefs do not receive
+summaries. A T3 child may independently discover a revision only if its own
+session is eligible for that content.
+
 ## Signal detection and usage telemetry
 
-During enrolled primary turns (`mode !== 'off'`), `lib/agent-skill-learning/`
-tracks bounded, redacted tool steps (retaining failed steps alongside their
-immediate recovery successor) and settled-turn outcomes:
+In `ask` and `verify-auto`, `lib/agent-skill-learning/` tracks bounded, redacted
+tool steps (retaining failed steps alongside their immediate recovery successor)
+and settled-turn outcomes:
 
 - **Signal classes**:
   - `outdated_skill` — a loaded learned skill still encountered a non-transient
@@ -145,10 +238,6 @@ immediate recovery successor) and settled-turn outcomes:
   into `telemetry.json` when write access is authorized (read-only children stay
   untouched without throwing) and displayed in `/mh-skills` and Memory Palace.
 
-Note: Unifying `skills/` directly into Git-backed MemFS (`reflection` / `skills/`)
-remains a separate future alignment step and does not alter live ABI2
-`~/.pi/agent/memory`.
-
 ## View the active skill
 
 Run `/mh-memory palace` from an enrolled project or worktree and open **Learned
@@ -175,7 +264,10 @@ content already read by a child.
 
 - `node --test test/agent-skill-learning.test.ts` covers the core v1 security
   boundaries (exact-role dispatch, steering/bypass resistance, Main exclusion on
-  specialist-only skills, cross-project isolation, and `mh-skills` RPC/viewers).
+  specialist-only skills, cross-project isolation, and `mh-skills` RPC/viewers),
+  plus first-use automatic learning without a native service, Thai correction
+  evidence, the exact side model and effort, T3 manual/risky review, staged
+  splitting, next-session discovery, and revision rollback.
 - `node --test test/agent-skill-learning-v2.test.ts` covers multi-project
   enrollment, linked Git worktrees, multi-skill capacity, shrink/non-ASCII guards,
   deprecation/rollback, `signals.ts` detection/redaction, `main` live prompt sync,

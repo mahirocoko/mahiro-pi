@@ -7,6 +7,7 @@ import {
   configureScope,
   describeSkills,
   isLearningMode,
+  learningModes,
   learningRoot,
   readProfileDefaults,
   readScopeEntry,
@@ -17,16 +18,17 @@ const args = process.argv.slice(2)
 const [action, profile, second, ...rest] = args
 
 function printUsage() {
+  const modes = learningModes.join('|')
   console.error(
     [
       'Usage: node scripts/cli/skill-learning.mjs profile /canonical/profile status',
-      '       node scripts/cli/skill-learning.mjs profile /canonical/profile enable [--mode off|ask|verify-auto]',
+      `       node scripts/cli/skill-learning.mjs profile /canonical/profile enable [--mode ${modes}]`,
       '       node scripts/cli/skill-learning.mjs profile /canonical/profile disable',
-      '       node scripts/cli/skill-learning.mjs profile /canonical/profile mode <off|ask|verify-auto>',
-      '       node scripts/cli/skill-learning.mjs enable /canonical/profile /canonical/project [--mode off|ask|verify-auto]',
+      `       node scripts/cli/skill-learning.mjs profile /canonical/profile mode <${modes}>`,
+      `       node scripts/cli/skill-learning.mjs enable /canonical/profile /canonical/project [--mode ${modes}]`,
       '       node scripts/cli/skill-learning.mjs disable /canonical/profile /canonical/project',
       '       node scripts/cli/skill-learning.mjs status /canonical/profile /canonical/project',
-      '       node scripts/cli/skill-learning.mjs mode /canonical/profile /canonical/project <off|ask|verify-auto>',
+      `       node scripts/cli/skill-learning.mjs mode /canonical/profile /canonical/project <${modes}>`,
       '       node scripts/cli/skill-learning.mjs deprecate /canonical/profile /canonical/project <slug> <exact-current-revision> <reason>',
       '       node scripts/cli/skill-learning.mjs rollback /canonical/profile /canonical/project <slug> <exact-current-revision>',
     ].join('\n'),

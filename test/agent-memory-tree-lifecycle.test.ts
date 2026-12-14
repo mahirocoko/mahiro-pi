@@ -870,7 +870,7 @@ function journalId(index: number) {
   return `${hex.padStart(8, '0')}-0000-4000-8000-${hex.padStart(12, '0')}`
 }
 
-function terminalJournal(root: string, revision: string) {
+function terminalJournal(root: string, revision: string, index: number, view = journalId(index + 1000)) {
   const ledger = {
     forgottenPaths: [],
     forgottenSources: [],
@@ -881,8 +881,8 @@ function terminalJournal(root: string, revision: string) {
   const ledgerText = JSON.stringify(ledger)
   const blob = 'a'.repeat(64)
   const planMeta = {
-    id: '00000000-0000-4000-8000-000000000001',
-    view: '00000000-0000-4000-8000-000000000002',
+    id: journalId(index),
+    view,
     base: revision,
     current: revision,
     configHash: blob,
@@ -958,9 +958,12 @@ test('terminal journal limit and overflow cutoff/full slots leave status Ready b
       const folder = join(f.root, '.views/.engine-v2', kind)
       mkdirSync(folder, { recursive: true, mode: 0o700 })
       if (kind === 'journal') {
-        const body = terminalJournal(realpathSync(f.root), f.store.snapshot().revision)
+        const root = realpathSync(f.root)
+        const { revision } = f.store.snapshot()
         for (let index = 0; index < 64; index++)
-          writeFileSync(join(folder, `${journalId(index)}.json`), body, { mode: 0o600 })
+          writeFileSync(join(folder, `${journalId(index)}.json`), terminalJournal(root, revision, index), {
+            mode: 0o600,
+          })
       } else {
         const seed = new MemoryDataEngine(realpathSync(f.root), engineEnvironment(process.env))
         const created = await seed.execute(
@@ -987,12 +990,12 @@ test('terminal journal limit and overflow cutoff/full slots leave status Ready b
         if (cutoff === 'overflow-journal') {
           const journal = join(f.root, '.views/.engine-v2/journal')
           mkdirSync(journal, { recursive: true, mode: 0o700 })
+          const root = realpathSync(f.root)
+          const { revision } = f.store.snapshot()
           for (let index = 0; index < 32; index++)
-            writeFileSync(
-              join(journal, `${journalId(index)}.json`),
-              terminalJournal(realpathSync(f.root), f.store.snapshot().revision),
-              { mode: 0o600 },
-            )
+            writeFileSync(join(journal, `${journalId(index)}.json`), terminalJournal(root, revision, index), {
+              mode: 0o600,
+            })
         } else {
           const slots = join(f.root, '.views/.engine-v2/overflow-drafts/slots')
           for (let index = 0; index < 32; index++)
@@ -1010,7 +1013,7 @@ test('terminal journal limit and overflow cutoff/full slots leave status Ready b
       await assert.rejects(
         f.runtime.run('agent_memory_reflect', { assignment: 'Inspect retained capacity' }, f.ctx),
         (error: unknown) => {
-          assert.equal(memoryFailureCode(error).reason, 'capacity')
+          assert.equal(memoryFailureCode(error).reason, 'capacity', cutoff)
           assert.doesNotMatch(String(error), /users|journal|drafts|\.views/)
           return true
         },
@@ -1800,14 +1803,6 @@ function draftManifest(id: string, revision: string, state: string, dirty = fals
   })
 }
 
-function referencingJournal(root: string, revision: string, view: string) {
-  const record = JSON.parse(terminalJournal(root, revision))
-  const { digest: _previous, ...metadata } = { ...record.immutable.plan, view }
-  record.immutable.plan = { ...metadata, digest: digest(JSON.stringify(metadata)) }
-  record.immutableHash = digest(JSON.stringify(record.immutable))
-  return JSON.stringify(record)
-}
-
 test('retained draft preview reports terminal manifests and never archives them', async () => {
   const f = fixture(true)
   try {
@@ -1838,7 +1833,7 @@ test('retained draft preview reports terminal manifests and never archives them'
       [ids.unknown, '{'],
     ])
     for (const [id, body] of bodies) writeFileSync(join(drafts, `${id}.json`), body, { mode: 0o600 })
-    writeFileSync(join(journal, `${journalId(9)}.json`), referencingJournal(root, revision, ids.referenced), {
+    writeFileSync(join(journal, `${journalId(9)}.json`), terminalJournal(root, revision, 9, ids.referenced), {
       mode: 0o600,
     })
     const before = new Map([...bodies].map(([id]) => [id, readFileSync(join(drafts, `${id}.json`))]))

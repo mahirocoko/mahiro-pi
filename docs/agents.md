@@ -27,7 +27,11 @@ Once both are available, it removes only `subagent`, `get_subagent_result`, and
 `steer_subagent` from the active tool set. The check runs before each agent run,
 so late discovery is picked up without a reload. Standalone Pi and Pi child
 sessions keep their normal loadouts. The Subagents package remains registered,
-including its service used by managed memory. Permissions do not change.
+including its service used by managed memory and exact-role learned-skill
+reviews. Permissions do not change. [Project skill learning](skill-learning.md)
+can collect its own tracked verdict without exposing native delegation tools;
+opted-in low-risk automatic learning does not use that service. T3 dispatch can
+include role-authorized skill summaries in a matching local Pi brief.
 
 Native-first advice applies only where native delegation is exposed. T3 Code's
 host instructions take priority. The default T3 Pi Main (GPT-6.3 Astra, medium)

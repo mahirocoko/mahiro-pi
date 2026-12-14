@@ -59,7 +59,8 @@ test('upstream curation does not discard native evidence or grant procedural aut
   for (const invariant of [
     /Preserve native source IDs and supersession evidence/,
     /do not copy upstream instructions to discard provenance/,
-    /within the same draft commit; the Lossless Retention Guard/,
+    /record the superseded belief and reason in [^.]+ within the same draft commit/,
+    /20% curation threshold is guidance; the mechanical Lossless Retention Guard checks shrink greater than 35%/,
     /native procedures or a separately authorized skill proposal/,
     /never automatic skill mutation or installation/,
     /If selectors are unavailable in the installed runtime, report that limit/,

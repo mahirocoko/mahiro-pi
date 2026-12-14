@@ -73,7 +73,7 @@ function draftManifest(id: string, revision: string, state: string, dirty = fals
     deadline: 0,
   })
 }
-function referencingJournal(root: string, revision: string, view: string) {
+function referencingJournal(root: string, revision: string, view: string, id: string) {
   const ledger = {
     forgottenPaths: [],
     forgottenSources: [],
@@ -84,7 +84,7 @@ function referencingJournal(root: string, revision: string, view: string) {
   const ledgerText = JSON.stringify(ledger)
   const blob = 'a'.repeat(64)
   const planMeta = {
-    id: '00000000-0000-4000-8000-000000000001',
+    id,
     view,
     base: revision,
     current: revision,
@@ -177,13 +177,10 @@ async function fixture(spec: { candidates: number; referenced?: boolean; unresol
   for (const id of candidates) bodies.set(id, draftManifest(id, revision, 'cancelled'))
   if (referenced) {
     bodies.set(referenced, draftManifest(referenced, revision, 'cancelled'))
-    writeFileSync(
-      join(journalDir, `${journalId(900)}.json`),
-      referencingJournal(root, revision, referenced),
-      {
-        mode: 0o600,
-      },
-    )
+    const id = journalId(900)
+    writeFileSync(join(journalDir, `${id}.json`), referencingJournal(root, revision, referenced, id), {
+      mode: 0o600,
+    })
   }
   unresolved.forEach((id, index) => {
     const state = ['open', 'ready', 'conflict', 'cancelled', '{'][index] ?? 'open'
@@ -1832,8 +1829,9 @@ test('explicit parking relieves 64 entries, preserves non-open/evidence, and res
     const validBody = Buffer.from(JSON.stringify(valid))
     writeFileSync(join(f.draftDir, `${unavailable}.json`), validBody, { mode: 0o600 })
     f.bodies.set(unavailable, validBody)
-    const journalPath = join(f.root, '.views/.engine-v2/journal', `${journalId(900)}.json`)
-    const journalBody = referencingJournal(f.root, f.head.trim(), excluded[4]!)
+    const operationId = journalId(900)
+    const journalPath = join(f.root, '.views/.engine-v2/journal', `${operationId}.json`)
+    const journalBody = referencingJournal(f.root, f.head.trim(), excluded[4]!, operationId)
     writeFileSync(journalPath, journalBody, { mode: 0o600 })
     preview = await offlineMaintenance(engine, f.context, { action: 'offline-draft-park-inspect' })
     assert.equal('candidates' in preview && preview.candidates, 59)

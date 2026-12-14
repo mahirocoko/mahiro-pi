@@ -30,7 +30,7 @@
   [R3](letta-parity-r3.md), [R4](letta-parity-r4.md), [R5](letta-parity-r5.md),
   [R6](letta-parity-r6.md), [R7](letta-parity-r7.md), [R8](letta-parity-r8.md).
 - [Agents and skills](agents.md) — package-owned role registration and commit authorization.
-- [Project skill-learning pilot](skill-learning.md) — verifier-gated project skills across repos and Git worktrees, with profile-wide defaults, turn signals, load telemetry and rollback.
+- [Project skill learning](skill-learning.md) — opt-in automatic learning for narrow project procedures, exact review for higher-impact changes and staged splits, and discovery across Git worktrees.
 - [Orchestrator trial](orchestrator.md) — optional per-session toggle and one guarded background writer.
 - [Bounded loop trial](loop.md) — opt-in in-session continuation and a standalone runner with independent review.
 - [Workflow tools](workflows.md) — [on-demand `/mh` inspector](workflows.md#on-demand-workflow-inspector),
@@ -44,6 +44,7 @@
 
 - [Development and release](development.md) — [Pi CLI and SDK baseline](development.md#pi-cli-and-sdk-baseline),
   scoped checks, explicit heavy release tiers, disposable fixtures, whole-state budget and source artifacts.
+- [v0.25.0 source release record](releases/0.25.0.md) — automatic project skill learning, T3 delegation, retained memory review and loop upgrade behavior.
 - [v0.24.0 source release record](releases/0.24.0.md) — opt-in `/mh-loop` bounded in-session continuation extension, shared loop core, and standalone `pnpm loop:run` outer loop runner with independent read-only verifier.
 - [v0.23.0 source release record](releases/0.23.0.md) — remove unused workflow extensions, disconnected synthetic local memory, and unused native-utility commands while promoting `mahiro-fast` into the default 10-entry manifest.
 - [v0.22.3 source release record](releases/0.22.3.md) — remove automatic continuity `before_agent_start` note injection while keeping explicit recall on demand, and tighten skill-learning same-operation recovery matching, read-only lookup filtering, and credential/path redaction.

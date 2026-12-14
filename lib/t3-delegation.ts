@@ -3,7 +3,17 @@ import { nodes } from './kernel/registry.mjs'
 import type { KernelRegistry } from './kernel/types.ts'
 
 const nativeDelegationTools = new Set(['subagent', 'get_subagent_result', 'steer_subagent'])
-const t3DelegationTools = ['mcp__t3-code__delegate_task', 'mcp__t3-code__orchestrator_capabilities']
+export const t3DispatchTool = 'mcp__t3-code__delegate_task'
+const t3DelegationTools = [t3DispatchTool, 'mcp__t3-code__orchestrator_capabilities']
+
+export function t3DelegationActive(pi: ExtensionAPI) {
+  const active = pi.getActiveTools()
+  const registered = pi.getAllTools()
+  return t3DelegationTools.every(
+    (name) =>
+      active.includes(name) && registered.some((tool) => tool.name === name && tool.exposure !== 'hidden'),
+  )
+}
 const section = 'mahiro_t3_delegation'
 const guidance = [
   'Native-first guidance applies only when native delegation tools are exposed. In T3 Main, host instructions take priority; this guidance grants no authority and does not replace exact native roles.',
@@ -24,16 +34,12 @@ export function registerT3Delegation(pi: ExtensionAPI) {
     // The T3 bridge retries discovery at session_start and reconciles its
     // loadout before prompts. Inspect actual tools, not a launch flag or env.
     const active = pi.getActiveTools()
-    const registered = pi.getAllTools()
-    const t3Main = t3DelegationTools.every(
-      (name) =>
-        active.includes(name) && registered.some((tool) => tool.name === name && tool.exposure !== 'hidden'),
-    )
     const options = event.systemPromptOptions
-    if (!t3Main) {
+    if (!t3DelegationActive(pi)) {
       const previous = suppressed.get(manager)
       if (!previous) return
       suppressed.delete(manager)
+      const registered = pi.getAllTools()
       const restore = [...previous].filter(
         (name) =>
           !active.includes(name) &&

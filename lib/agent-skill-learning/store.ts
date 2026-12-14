@@ -20,7 +20,7 @@ export const isRole = (value: unknown): value is Role => roles.some((role) => va
 export const isSpecialistRole = (value: unknown): value is (typeof specialistRoles)[number] =>
   specialistRoles.some((role) => value === role)
 
-export const learningModes = ['off', 'ask', 'verify-auto'] as const
+export const learningModes = ['off', 'ask', 'verify-auto', 'automatic'] as const
 export type SkillLearningMode = (typeof learningModes)[number]
 export const isLearningMode = (value: unknown): value is SkillLearningMode =>
   learningModes.some((mode) => mode === value)
@@ -585,6 +585,13 @@ export function extractMarkdownBody(markdown: string): string {
     .trim()
 }
 
+// Copy a proper excerpt on line boundaries; never turn an extraction into a
+// rewrite or move. The separately reviewed source revision is a later action.
+export function isSkillExcerpt(body: string, instructions: string) {
+  const excerpt = instructions.trim()
+  return !!excerpt && excerpt !== body && `\n${body}\n`.includes(`\n${excerpt}\n`)
+}
+
 const keepsCount = (prev: number, next: number, share: number, floor: number) =>
   prev - next <= Math.max(prev * share, floor)
 
@@ -633,9 +640,17 @@ export function describeSkills(
   return readActiveSkills(catalogRoot, role, allowed).map(({ markdown: _markdown, ...skill }) => skill)
 }
 
+export function activeSelectionKey(
+  skills: ReadonlyArray<{ slug: string; ref: string; roles: readonly Role[] }>,
+) {
+  return digest(JSON.stringify(skills.map(({ slug, ref, roles }) => [slug, ref, roles]).sort()))
+}
+
 export interface ISkillChange {
   slug: string
   expected: string | null
+  expectedSelection?: string
+  extractionFrom?: { slug: string; ref: string }
   evidence: string
   targets?: Role[] | 'active'
   description?: string
@@ -681,8 +696,39 @@ export function changeSkill(
   mkdirSync(lock, { mode: 0o700 })
   try {
     const catalog = readCatalog(catalogRoot)
+    if (
+      change.expectedSelection !== undefined &&
+      activeSelectionKey(
+        catalog.entries.flatMap(({ slug, active }) => (active ? [{ slug, ...active }] : [])),
+      ) !== change.expectedSelection
+    )
+      throw Error('Active skill catalogue changed; discard the automatic proposal')
     const entry = catalog.entries.find((item) => item.slug === change.slug)
+    if (change.extractionFrom) {
+      const origin = change.extractionFrom
+      const active = catalog.entries.find((item) => item.slug === origin.slug)?.active
+      const reviewedRoles = change.targets
+      // The split's reviewed recipients are exactly the source's role set, not part of its content hash.
+      if (
+        entry ||
+        change.expected !== null ||
+        change.operation !== 'create' ||
+        !slug(origin.slug) ||
+        !hash(origin.ref) ||
+        active?.ref !== origin.ref ||
+        !Array.isArray(reviewedRoles) ||
+        active.roles.length !== reviewedRoles.length ||
+        !active.roles.every((role) => reviewedRoles.includes(role))
+      )
+        throw Error('Extraction source or destination changed; read status first')
+      const originPath = revisionPath(catalogRoot, origin.slug, origin.ref)
+      if (!authorized([originPath], 'read')) throw Error('Extraction source is not authorized')
+      const body = extractMarkdownBody(assertRevision(catalogRoot, origin.slug, origin.ref).markdown)
+      if (!isSkillExcerpt(body, change.instructions ?? ''))
+        throw Error('Extraction must preserve an exact section of the source skill')
+    }
     if (catalog.changes.includes(change.evidence)) throw Error('This evidence was already used')
+    if (catalog.changes.length >= maxChanges) throw Error('Skill pilot capacity reached')
     let next: IEntry
     if (change.instructions === undefined && change.deprecateReason !== undefined) {
       if (!entry?.active) throw Error('No active skill to deprecate')
@@ -725,11 +771,12 @@ export function changeSkill(
     } else {
       if ((entry?.active?.ref ?? null) !== change.expected)
         throw Error('Skill revision changed; read status first')
+      if (change.expectedSelection !== undefined && change.operation === 'create' && entry)
+        throw Error('Automatic learning cannot replace retained skill history')
       const activeCount = catalog.entries.filter((item) => item.active !== null).length
       if (!entry?.active && activeCount >= maxSkills) throw Error('Project skill capacity reached')
       if (!entry && catalog.entries.length >= maxEntries)
         throw Error('Project skill catalog entries limit reached')
-      if (catalog.changes.length >= maxChanges) throw Error('Skill pilot capacity reached')
       // Recipient membership is not part of the content hash. Preserve it under the same lock as CAS.
       const targets = change.targets === 'active' ? entry?.active?.roles : change.targets
       const body = change.instructions.trim()

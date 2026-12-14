@@ -1,16 +1,16 @@
 diff --git a/dist/public.d.ts b/dist/public.d.ts
-index e163b30..0bad60e 100644
+index e163b30..4ba5464 100644
 --- a/dist/public.d.ts
 +++ b/dist/public.d.ts
 @@ -174,6 +174,7 @@ interface SubagentRecord {
      type: string;
      description: string;
      status: SubagentStatus;
-+    initialLaunch?: { toolCallId: string; cwd?: string };
++    initialLaunch?: { toolCallId?: string; serviceReceipt?: string; cwd?: string };
      /**
       * Whether the agent's current run is in the background: the run in flight, or
       * the last one to end, and the spawn's mode before the first run starts. A
-@@ -249,9 +250,33 @@ interface SpawnOptions {
+@@ -249,11 +250,37 @@ interface SpawnOptions {
      inheritContext?: boolean;
      foreground?: boolean;
      bypassQueue?: boolean;
@@ -43,8 +43,12 @@ index e163b30..0bad60e 100644
 +    getAgentType(name: string): AgentTypeDescriptor | undefined;
      /** Spawn an agent. Returns the agent ID immediately. */
      spawn(type: string, prompt: string, options?: SpawnOptions): string;
++    /** Exact configured model and role, portable child prompt, no inherited context. Caller checks permissions. */
++    spawnExactBackground(type: string, prompt: string, options: { description: string; receipt: string; claimOutcome?: boolean; signal?: AbortSignal }): string;
      /** Get a snapshot of an agent's current state. */
-@@ -302,8 +327,11 @@ declare const SUBAGENT_EVENTS: {
+     getRecord(id: string): SubagentRecord | undefined;
+     /** List all tracked agents, most recent first. */
+@@ -302,8 +329,11 @@ declare const SUBAGENT_EVENTS: {
  declare function publishSubagentsService(service: SubagentsService): void;
  /** Retrieve the published SubagentsService, or undefined if not yet published. */
  declare function getSubagentsService(): SubagentsService | undefined;
@@ -308,7 +312,7 @@ index bf0e82a..c4a1716 100644
      await emitChildSessionShutdown(this._session);
      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- dispose may not exist on all session implementations
 diff --git a/src/lifecycle/subagent.ts b/src/lifecycle/subagent.ts
-index 97a1586..ad5b464 100644
+index 97a1586..2cb3b95 100644
 --- a/src/lifecycle/subagent.ts
 +++ b/src/lifecycle/subagent.ts
 @@ -219,6 +219,14 @@ export class Subagent {
@@ -317,10 +321,10 @@ index 97a1586..ad5b464 100644
  	private readonly workspaceBracket: WorkspaceBracket;
 +	private initialCwd?: string;
 +	private initialSteered = false;
-+	get initialLaunch(): { toolCallId: string; cwd?: string } | undefined {
-+		const toolCallId = this.execution.parentSession?.toolCallId;
-+		return this.currentRun.kind === "initial" && !this.initialSteered && toolCallId
-+			? { toolCallId, cwd: this.initialCwd }
++	get initialLaunch(): { toolCallId?: string; serviceReceipt?: string; cwd?: string } | undefined {
++		const { toolCallId, serviceReceipt } = this.execution.parentSession ?? {};
++		return this.currentRun.kind === "initial" && !this.initialSteered && (toolCallId || serviceReceipt)
++			? { ...(toolCallId ? { toolCallId } : { serviceReceipt }), cwd: this.initialCwd }
 +			: undefined;
 +	}
  
@@ -449,7 +453,7 @@ index 0000000..8cb99f6
 +
 +export type ChildControlOwner = ReturnType<typeof createChildControlOwner>;
 diff --git a/src/service/service-adapter.ts b/src/service/service-adapter.ts
-index cfcdfe8..999f4bc 100644
+index cfcdfe8..9363291 100644
 --- a/src/service/service-adapter.ts
 +++ b/src/service/service-adapter.ts
 @@ -6,6 +6,8 @@
@@ -469,7 +473,15 @@ index cfcdfe8..999f4bc 100644
    spawn(snapshot: ParentSnapshot, type: string, prompt: string, options: AgentSpawnConfig): string;
    getRecord(id: string): Subagent | undefined;
    listAgents(): Subagent[];
-@@ -45,10 +48,21 @@ export interface ServiceRuntimeLike {
+@@ -38,17 +41,28 @@ export interface SubagentManagerLike {
+  */
+ export interface ServiceRuntimeLike {
+   readonly currentCtx: SessionContext | undefined;
+-  buildSnapshot(inheritContext: boolean): ParentSnapshot;
++  buildSnapshot(inheritContext: boolean, detachParentPrompt?: boolean): ParentSnapshot;
+   /** Parent session identity, so an SDK-spawned child nests under its parent. */
+   getSessionInfo(): { parentSessionFile: string; parentSessionId: string };
+ }
  
  /** Adapter that wraps SubagentManager to satisfy SubagentsService. */
  export class SubagentsServiceAdapter implements SubagentsService {
@@ -499,7 +511,33 @@ index cfcdfe8..999f4bc 100644
        // A caller that names `foreground` has committed; one that omits it has
        // not, so the agent's own frontmatter decides and background is the
        // SDK-door default.
-@@ -184,6 +199,7 @@ export function toSubagentRecord(record: Subagent): SubagentRecord {
+@@ -81,6 +96,25 @@ export class SubagentsServiceAdapter implements SubagentsService {
+     });
+   }
+
++  spawnExactBackground(type: string, prompt: string, options: { description: string; receipt: string; claimOutcome?: boolean; signal?: AbortSignal }): string {
++    const ctx = this.runtime.currentCtx;
++    const role = this.manager.getAgentType(type);
++    const model = ctx?.modelRegistry.getAvailable().find((model) => `${model.provider}/${model.id}` === role?.model);
++    if (!ctx || role?.name !== type || !model || !options.receipt || options.signal?.aborted) {
++      throw new Error("The exact background subagent is unavailable; no worker was started.");
++    }
++    const { parentSessionFile, parentSessionId } = this.runtime.getSessionInfo();
++    return this.manager.spawn(this.runtime.buildSnapshot(false, true), type, prompt, {
++      description: options.description,
++      model,
++      parentSession: { parentSessionFile, parentSessionId, serviceReceipt: options.receipt },
++      inheritContext: false,
++      background: { kind: "explicit", isBackground: true },
++      claimOutcome: options.claimOutcome,
++      signal: options.signal,
++    });
++  }
++
+   getRecord(id: string): SubagentRecord | undefined {
+     const record = this.manager.getRecord(id);
+     return record ? toSubagentRecord(record) : undefined;
+@@ -184,6 +218,7 @@ export function toSubagentRecord(record: Subagent): SubagentRecord {
      compactionCount: record.compactionCount,
    };
  
@@ -508,19 +546,19 @@ index cfcdfe8..999f4bc 100644
    if (record.pendingQuestion !== undefined) out.pendingQuestion = record.pendingQuestion;
    if (record.error !== undefined) out.error = record.error;
 diff --git a/src/service/service.ts b/src/service/service.ts
-index 4049ebb..f58d500 100644
+index 4049ebb..1cfacb6 100644
 --- a/src/service/service.ts
 +++ b/src/service/service.ts
 @@ -57,6 +57,8 @@ export interface SubagentRecord {
    type: string;
    description: string;
    status: SubagentStatus;
-+  /** Native initial tool receipt; cwd is known only after the child binds. */
-+  initialLaunch?: { toolCallId: string; cwd?: string };
++  /** Undisturbed initial tool/service receipt; cwd is known only after the child binds. */
++  initialLaunch?: { toolCallId?: string; serviceReceipt?: string; cwd?: string };
    /**
     * Whether the agent's current run is in the background: the run in flight, or
     * the last one to end, and the spawn's mode before the first run starts. A
-@@ -131,10 +133,35 @@ export interface SpawnOptions {
+@@ -131,12 +133,39 @@ export interface SpawnOptions {
    inheritContext?: boolean;
    foreground?: boolean;
    bypassQueue?: boolean;
@@ -555,8 +593,12 @@ index 4049ebb..f58d500 100644
 +  getAgentType(name: string): AgentTypeDescriptor | undefined;
    /** Spawn an agent. Returns the agent ID immediately. */
    spawn(type: string, prompt: string, options?: SpawnOptions): string;
++  /** Exact configured model and role, portable child prompt, no inherited context. Caller checks permissions. */
++  spawnExactBackground(type: string, prompt: string, options: { description: string; receipt: string; claimOutcome?: boolean; signal?: AbortSignal }): string;
  
-@@ -212,3 +239,5 @@ export function unpublishSubagentsService(): void {
+   /** Get a snapshot of an agent's current state. */
+   getRecord(id: string): SubagentRecord | undefined;
+@@ -212,3 +241,5 @@ export function unpublishSubagentsService(): void {
    // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- Symbol-keyed global property; Map.delete() is not applicable
    delete (globalThis as Record<symbol, unknown>)[SERVICE_KEY];
  }
@@ -733,3 +775,13 @@ index 70d5907..4928b94 100644
  				resume: Type.Optional(
  					Type.String({
  						description:
+diff --git a/src/types.ts b/src/types.ts
+index 5bc5950..33424d4 100644
+--- a/src/types.ts
++++ b/src/types.ts
+@@ -138,3 +138,5 @@ export interface ParentSessionInfo {
++	/** Opaque initial launch receipt for an exact public service dispatch. */
++	serviceReceipt?: string;
+ }
+
+ /** Compaction event info passed through lifecycle observers. */
